@@ -18,6 +18,7 @@ import {
   ALLY_SCORE_BOX,
   ENEMY_SCORE_BOX,
   HUD_HEIGHT,
+  HUD_TOP_STRIP_VIEWBOX,
   HUD_WIDTH,
   LEFT_AGENT_SLOTS,
   RIGHT_AGENT_SLOTS,
@@ -68,6 +69,7 @@ export function LiveIndexerPanel() {
 
   const [inspectInput, setInspectInput] = useState("");
   const [inspecting, setInspecting] = useState(false);
+  const [hudZoomMode, setHudZoomMode] = useState<"top_bar" | "full">("top_bar");
   const [inspected, setInspected] = useState<InspectedStreamResponse | null>(
     null
   );
@@ -429,17 +431,46 @@ export function LiveIndexerPanel() {
                   {inspected.parseResult.rightScore ?? "?"}
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-[#8c98af] tnum">
-                Parsed in {inspected.parseResult.timingMs}ms · Bar tint:{" "}
-                {inspected.parseResult.allyTintScore}/
-                {inspected.parseResult.enemyTintScore} · Timer:{" "}
-                {inspected.parseResult.timerContrast}
-              </span>
+              <div className="flex items-center gap-3">
+                <div className="flex rounded-lg border border-[#22304a] bg-[#0b1322] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setHudZoomMode("top_bar")}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      hudZoomMode === "top_bar"
+                        ? "bg-[#8c5bf5] text-white"
+                        : "text-[#8c98af] hover:text-white"
+                    }`}
+                  >
+                    Top Bar Crop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHudZoomMode("full")}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      hudZoomMode === "full"
+                        ? "bg-[#8c5bf5] text-white"
+                        : "text-[#8c98af] hover:text-white"
+                    }`}
+                  >
+                    Full Frame
+                  </button>
+                </div>
+                <span className="font-mono text-[11px] text-[#8c98af] tnum">
+                  {inspected.parseResult.timingMs}ms · tint{" "}
+                  {inspected.parseResult.allyTintScore}/
+                  {inspected.parseResult.enemyTintScore}
+                </span>
+              </div>
             </div>
 
             <div className="relative overflow-hidden rounded-xl border border-[#22304a] bg-black">
               <svg
-                viewBox={`0 0 ${HUD_WIDTH} ${HUD_HEIGHT}`}
+                viewBox={
+                  hudZoomMode === "top_bar"
+                    ? `${HUD_TOP_STRIP_VIEWBOX.x} ${HUD_TOP_STRIP_VIEWBOX.y} ${HUD_TOP_STRIP_VIEWBOX.w} ${HUD_TOP_STRIP_VIEWBOX.h}`
+                    : `0 0 ${HUD_WIDTH} ${HUD_HEIGHT}`
+                }
                 className="block w-full"
               >
                 <image
@@ -523,6 +554,21 @@ export function LiveIndexerPanel() {
                   stroke="#38bdf8"
                   strokeWidth={2}
                 />
+                {inspected.parseResult.leftScore !== null && (
+                  <text
+                    x={ALLY_SCORE_BOX.x + ALLY_SCORE_BOX.w / 2}
+                    y={ALLY_SCORE_BOX.y + ALLY_SCORE_BOX.h + 15}
+                    textAnchor="middle"
+                    fontSize="12"
+                    fontWeight="700"
+                    fill="#7dd3fc"
+                    stroke="#000"
+                    strokeWidth="3"
+                    paintOrder="stroke"
+                  >
+                    {inspected.parseResult.leftScore}
+                  </text>
+                )}
                 <rect
                   x={ENEMY_SCORE_BOX.x}
                   y={ENEMY_SCORE_BOX.y}
@@ -532,6 +578,21 @@ export function LiveIndexerPanel() {
                   stroke="#fb7185"
                   strokeWidth={2}
                 />
+                {inspected.parseResult.rightScore !== null && (
+                  <text
+                    x={ENEMY_SCORE_BOX.x + ENEMY_SCORE_BOX.w / 2}
+                    y={ENEMY_SCORE_BOX.y + ENEMY_SCORE_BOX.h + 15}
+                    textAnchor="middle"
+                    fontSize="12"
+                    fontWeight="700"
+                    fill="#fda4af"
+                    stroke="#000"
+                    strokeWidth="3"
+                    paintOrder="stroke"
+                  >
+                    {inspected.parseResult.rightScore}
+                  </text>
+                )}
                 <rect
                   x={TIMER_BOX.x}
                   y={TIMER_BOX.y}

@@ -19,26 +19,146 @@ import {
   type HudBox,
 } from "./hud-layout";
 
-// Clean 5x7 bitmap digits for lightweight white-on-HUD score reading (0-9)
-const DIGIT_PATTERNS_5X7: Record<string, string[]> = {
-  "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
-  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-  "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
-  "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
-  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-  "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-  "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
-  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+// Calibrated 7x11 bitmap digits matching Valorant's tall DIN/Tungsten HUD font
+const DIGIT_PATTERNS_7X11: Record<string, string[]> = {
+  "0": [
+    "0011100",
+    "0110110",
+    "1100011",
+    "1100011",
+    "1100011",
+    "1100011",
+    "1100011",
+    "1100011",
+    "1100011",
+    "0110110",
+    "0011100",
+  ],
+  "1": [
+    "0001100",
+    "0011100",
+    "0111100",
+    "0001100",
+    "0001100",
+    "0001100",
+    "0001100",
+    "0001100",
+    "0001100",
+    "0001100",
+    "0111110",
+  ],
+  "2": [
+    "0111110",
+    "1100011",
+    "1100011",
+    "0000011",
+    "0000110",
+    "0001100",
+    "0011000",
+    "0110000",
+    "1100000",
+    "1111111",
+    "1111111",
+  ],
+  "3": [
+    "0111110",
+    "1100011",
+    "0000011",
+    "0000011",
+    "0011110",
+    "0011110",
+    "0000011",
+    "0000011",
+    "0000011",
+    "1100011",
+    "0111110",
+  ],
+  "4": [
+    "0000110",
+    "0001110",
+    "0011110",
+    "0110110",
+    "1100110",
+    "1100110",
+    "1111111",
+    "1111111",
+    "0000110",
+    "0000110",
+    "0000110",
+  ],
+  "5": [
+    "1111111",
+    "1111111",
+    "1100000",
+    "1100000",
+    "1111110",
+    "1100011",
+    "0000011",
+    "0000011",
+    "1100011",
+    "1100011",
+    "0111110",
+  ],
+  "6": [
+    "0001110",
+    "0011100",
+    "0111000",
+    "0110000",
+    "1111110",
+    "1110111",
+    "1100011",
+    "1100011",
+    "1100011",
+    "0111110",
+    "0011100",
+  ],
+  "7": [
+    "1111111",
+    "1111111",
+    "0000011",
+    "0000110",
+    "0000110",
+    "0001100",
+    "0001100",
+    "0011000",
+    "0011000",
+    "0011000",
+    "0011000",
+  ],
+  "8": [
+    "0011100",
+    "0110110",
+    "1100011",
+    "1100011",
+    "0111110",
+    "0111110",
+    "1100011",
+    "1100011",
+    "1100011",
+    "0110110",
+    "0011100",
+  ],
+  "9": [
+    "0011100",
+    "0111110",
+    "1100011",
+    "1100011",
+    "1100011",
+    "0111111",
+    "0000110",
+    "0001100",
+    "0011000",
+    "0110000",
+    "0110000",
+  ],
 };
 
 const DIGIT_TEMPLATES: Array<{ digit: number; vec: Float32Array }> =
-  Object.entries(DIGIT_PATTERNS_5X7).map(([d, rows]) => {
-    const raw = new Float32Array(7 * 5);
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 5; x++) {
-        raw[y * 5 + x] = rows[y][x] === "1" ? 1 : 0;
+  Object.entries(DIGIT_PATTERNS_7X11).map(([d, rows]) => {
+    const raw = new Float32Array(11 * 7);
+    for (let y = 0; y < 11; y++) {
+      for (let x = 0; x < 7; x++) {
+        raw[y * 7 + x] = rows[y][x] === "1" ? 1 : 0;
       }
     }
     return { digit: Number(d), vec: normalizeVector(raw) };
@@ -284,6 +404,29 @@ function readSingleScoreBox(
   frameW: number,
   box: HudBox
 ): number | null {
+  // Estimate local HUD bar background luminance from rows just above & below the digit band
+  const bgs: number[] = [];
+  const sampleRows = [
+    box.y - 3,
+    box.y - 2,
+    box.y + box.h + 1,
+    box.y + box.h + 2,
+  ];
+  for (const sy of sampleRows) {
+    if (sy < 0 || sy >= HUD_HEIGHT) continue;
+    for (let x = box.x; x < box.x + box.w; x++) {
+      const idx = (sy * frameW + x) * 3;
+      bgs.push(
+        0.299 * rawFrame[idx] +
+          0.587 * rawFrame[idx + 1] +
+          0.114 * rawFrame[idx + 2]
+      );
+    }
+  }
+  bgs.sort((a, b) => a - b);
+  const bgMed = bgs.length > 0 ? bgs[Math.floor(bgs.length / 2)] : 100;
+  const thr = Math.max(165, bgMed + 35);
+
   const mask = new Uint8Array(box.w * box.h);
   let brightCount = 0;
 
@@ -295,66 +438,92 @@ function readSingleScoreBox(
       const b = rawFrame[idx + 2];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const sat = Math.max(r, g, b) - Math.min(r, g, b);
-      if (lum > 205 && sat < 45) {
+      if ((lum > thr && sat < 90) || (lum > 225 && sat < 55)) {
         mask[y * box.w + x] = 1;
         brightCount += 1;
       }
     }
   }
 
-  // Bail out on empty background or washed-out white sky
-  const frac = brightCount / (box.w * box.h);
-  if (frac < 0.03 || frac > 0.45) return null;
+  if (brightCount < 12 || brightCount > box.w * box.h * 0.52) return null;
 
-  // Segment connected vertical column runs as digits
-  const colCounts = new Int32Array(box.w);
-  for (let x = 0; x < box.w; x++) {
-    for (let y = 0; y < box.h; y++) {
-      colCounts[x] += mask[y * box.w + x];
-    }
-  }
+  // 4-connected component extraction to isolate score digits from pillars/noise/sky
+  const visited = new Uint8Array(box.w * box.h);
+  const comps: Array<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    pts: Array<[number, number]>;
+  }> = [];
 
-  const spans: Array<{ x0: number; x1: number }> = [];
-  let inSpan = false;
-  let start = 0;
-  for (let x = 0; x < box.w; x++) {
-    if (colCounts[x] >= 1 && !inSpan) {
-      inSpan = true;
-      start = x;
-    } else if (colCounts[x] === 0 && inSpan) {
-      inSpan = false;
-      if (x - start >= 2) spans.push({ x0: start, x1: x - 1 });
-    }
-  }
-  if (inSpan && box.w - start >= 2) {
-    spans.push({ x0: start, x1: box.w - 1 });
-  }
+  for (let y = 0; y < box.h; y++) {
+    for (let x = 0; x < box.w; x++) {
+      const startIdx = y * box.w + x;
+      if (mask[startIdx] === 0 || visited[startIdx] === 1) continue;
 
-  if (spans.length === 0 || spans.length > 2) return null;
+      const queue: Array<[number, number]> = [[x, y]];
+      visited[startIdx] = 1;
+      const pts: Array<[number, number]> = [];
+      let bx0 = x;
+      let bx1 = x;
+      let by0 = y;
+      let by1 = y;
 
-  let value = 0;
-  for (const sp of spans) {
-    let y0 = box.h;
-    let y1 = -1;
-    for (let y = 0; y < box.h; y++) {
-      for (let x = sp.x0; x <= sp.x1; x++) {
-        if (mask[y * box.w + x]) {
-          if (y < y0) y0 = y;
-          if (y > y1) y1 = y;
+      while (queue.length > 0) {
+        const [cx, cy] = queue.pop()!;
+        pts.push([cx, cy]);
+        if (cx < bx0) bx0 = cx;
+        if (cx > bx1) bx1 = cx;
+        if (cy < by0) by0 = cy;
+        if (cy > by1) by1 = cy;
+
+        const neighbors: Array<[number, number]> = [
+          [cx + 1, cy],
+          [cx - 1, cy],
+          [cx, cy + 1],
+          [cx, cy - 1],
+        ];
+        for (const [nx, ny] of neighbors) {
+          if (nx < 0 || nx >= box.w || ny < 0 || ny >= box.h) continue;
+          const nIdx = ny * box.w + nx;
+          if (mask[nIdx] === 1 && visited[nIdx] === 0) {
+            visited[nIdx] = 1;
+            queue.push([nx, ny]);
+          }
         }
       }
-    }
-    const dw = sp.x1 - sp.x0 + 1;
-    const dh = y1 - y0 + 1;
-    if (dh < 8 || dh > 20 || dw < 2 || dw > 16) return null;
 
-    // Resample cropped digit bounding box into 5x7
-    const vecRaw = new Float32Array(7 * 5);
-    for (let ty = 0; ty < 7; ty++) {
-      for (let tx = 0; tx < 5; tx++) {
-        const sx = Math.min(sp.x1, sp.x0 + Math.floor((tx / 5) * dw));
-        const sy = Math.min(y1, y0 + Math.floor((ty / 7) * dh));
-        vecRaw[ty * 5 + tx] = mask[sy * box.w + sx];
+      const bw = bx1 - bx0 + 1;
+      const bh = by1 - by0 + 1;
+      if (bh < 10 || bh > 16 || bw < 2 || bw > 14 || pts.length < 12) continue;
+      if (by0 === 0 && by1 === box.h - 1 && bw > 10) continue;
+
+      comps.push({ x0: bx0, y0: by0, x1: bx1, y1: by1, pts });
+    }
+  }
+
+  comps.sort((a, b) => a.x0 - b.x0);
+  if (comps.length === 0 || comps.length > 2) return null;
+
+  let value = 0;
+  for (const comp of comps) {
+    const bw = comp.x1 - comp.x0 + 1;
+    const bh = comp.y1 - comp.y0 + 1;
+
+    // Narrow tall stroke => '1'
+    if (bw <= 4 && bh >= 11) {
+      value = value * 10 + 1;
+      continue;
+    }
+
+    const ptSet = new Set(comp.pts.map(([px, py]) => py * box.w + px));
+    const vecRaw = new Float32Array(11 * 7);
+    for (let ty = 0; ty < 11; ty++) {
+      for (let tx = 0; tx < 7; tx++) {
+        const sx = Math.min(comp.x1, comp.x0 + Math.floor(((tx + 0.5) * bw) / 7));
+        const sy = Math.min(comp.y1, comp.y0 + Math.floor(((ty + 0.5) * bh) / 11));
+        vecRaw[ty * 7 + tx] = ptSet.has(sy * box.w + sx) ? 1 : 0;
       }
     }
     const norm = normalizeVector(vecRaw);
@@ -368,7 +537,7 @@ function readSingleScoreBox(
         bestDigit = tmpl.digit;
       }
     }
-    if (bestScore < 0.48 || bestDigit < 0) return null;
+    if (bestScore < 0.42 || bestDigit < 0) return null;
     value = value * 10 + bestDigit;
   }
 

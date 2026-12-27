@@ -100,8 +100,8 @@ describe("visual HUD match correlation", () => {
       capturedAtMs: baseStart + 10 * 60_000,
       inGame: true,
       hudConfidence: 0.85,
-      leftAgents: ["Jett", "Omen", "Sova", "Reyna"],
-      rightAgents: ["Killjoy", "Neon", "Sage"],
+      leftAgents: ["Jett", "Omen", "Sova", "Reyna", "Cypher"],
+      rightAgents: ["Killjoy", "Neon", "Sage", "Viper", "Fade"],
       leftScore: 5,
       rightScore: 3,
       thumbnailUrl: "https://example.com/1.jpg",
@@ -113,8 +113,8 @@ describe("visual HUD match correlation", () => {
       twitchUserId: "tw2",
       twitchLogin: "redstreamer",
       twitchDisplayName: "RedStreamer",
-      leftAgents: ["Killjoy", "Neon", "Sage", "Viper"],
-      rightAgents: ["Jett", "Omen", "Sova"],
+      leftAgents: ["Killjoy", "Neon", "Sage", "Viper", "Fade"],
+      rightAgents: ["Jett", "Omen", "Sova", "Reyna", "Cypher"],
       leftScore: 4,
       rightScore: 6,
     };
@@ -158,8 +158,8 @@ describe("visual HUD match correlation", () => {
         capturedAtMs: baseStart + 5 * 60_000,
         inGame: true,
         hudConfidence: 0.8,
-        leftAgents: ["Chamber", "Omen"],
-        rightAgents: ["Killjoy", "Neon"],
+        leftAgents: ["Chamber", "Omen", "Hush"],
+        rightAgents: ["Killjoy", "Neon", "Fade"],
         leftScore: 2,
         rightScore: 1,
         thumbnailUrl: "",
@@ -175,8 +175,8 @@ describe("visual HUD match correlation", () => {
         capturedAtMs: baseStart + 12 * 60_000,
         inGame: true,
         hudConfidence: 0.82,
-        leftAgents: ["Reyna"],
-        rightAgents: ["Jett"],
+        leftAgents: ["Reyna", "Sova"],
+        rightAgents: ["Jett", "Clove"],
         leftScore: 5,
         rightScore: 4,
         thumbnailUrl: "",
@@ -192,9 +192,73 @@ describe("visual HUD match correlation", () => {
     });
 
     expect(hits).toHaveLength(1);
-    expect(hits[0].totalHits).toBe(6);
+    expect(hits[0].totalHits).toBe(10);
     expect(hits[0].matchedTeam).toBe("Blue");
     expect(hits[0].relation).toBe("enemy");
+  });
+
+  it("rejects near-miss 8/10 with contradictions and multi-game soup snapshots", () => {
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const match = makeMatch(
+      "m-nearmiss",
+      baseStart,
+      ["Fade", "Clove", "Killjoy", "Hush", "Jett"],
+      ["Fade", "Clove", "Chamber", "Reyna", "Jett"]
+    );
+
+    // Like @suubbie: 4v4 matching, but Reyna instead of Hush on Blue (contradiction!)
+    const nearMissSnap: StreamHudSnapshot = {
+      streamId: "s-sub",
+      twitchUserId: "tw-sub",
+      twitchLogin: "suubbie",
+      twitchDisplayName: "suubbie",
+      streamTitle: "",
+      language: "en",
+      viewerCount: 20,
+      capturedAtMs: baseStart + 10 * 60_000,
+      inGame: true,
+      hudConfidence: 0.76,
+      leftAgents: ["Clove", "Jett", "Killjoy", "Fade", "Reyna"],
+      rightAgents: ["Fade", "Reyna", "Clove", "Jett"],
+      leftScore: 8,
+      rightScore: null,
+      thumbnailUrl: "",
+    };
+
+    // Multi-game soup: Game A snapshot during mid-match contradicts match, Game B happens to have exact 10
+    const soupWrong: StreamHudSnapshot = {
+      streamId: "s-soup",
+      twitchUserId: "tw-soup",
+      twitchLogin: "souper",
+      twitchDisplayName: "souper",
+      streamTitle: "",
+      language: "en",
+      viewerCount: 15,
+      capturedAtMs: baseStart + 15 * 60_000,
+      inGame: true,
+      hudConfidence: 0.8,
+      leftAgents: ["Astra", "Harbor", "Breach", "Yoru"],
+      rightAgents: ["Viper", "Sage", "Skye", "Omen"],
+      leftScore: 5,
+      rightScore: 4,
+      thumbnailUrl: "",
+    };
+    const soupExact: StreamHudSnapshot = {
+      ...soupWrong,
+      capturedAtMs: baseStart + 32 * 60_000,
+      leftAgents: ["Fade", "Clove", "Killjoy", "Hush", "Jett"],
+      rightAgents: ["Fade", "Clove", "Chamber", "Reyna", "Jett"],
+    };
+
+    const hits = matchValorantGameToSnapshots({
+      match,
+      searchedPuuid: "m-nearmiss-b0",
+      searchedTeam: "Blue",
+      snapshots: [nearMissSnap, soupWrong, soupExact],
+      repo,
+    });
+    expect(hits).toHaveLength(0);
   });
 
   it("rejects impossible scores and respects streamer opt-outs", () => {
@@ -280,8 +344,8 @@ describe("visual HUD match correlation", () => {
           capturedAtMs: baseStart + 10 * 60_000,
           inGame: true,
           hudConfidence: 0.9,
-          leftAgents: ["Jett", "Omen", "Sova", "Reyna"],
-          rightAgents: ["Killjoy", "Neon", "Sage"],
+          leftAgents: ["Jett", "Omen", "Sova", "Reyna", "Cypher"],
+          rightAgents: ["Killjoy", "Neon", "Sage", "Viper", "Fade"],
           leftScore: 5,
           rightScore: 3,
           thumbnailUrl: "",
@@ -306,8 +370,8 @@ describe("visual HUD match correlation", () => {
           capturedAtMs: baseStart + 70 * 60_000,
           inGame: true,
           hudConfidence: 0.9,
-          leftAgents: ["Phoenix", "Gekko", "Clove"],
-          rightAgents: ["Astra", "Skye", "Breach"],
+          leftAgents: ["Phoenix", "Gekko", "Clove", "Deadlock", "Vyse"],
+          rightAgents: ["Astra", "Skye", "Breach", "Yoru", "Harbor"],
           leftScore: 6,
           rightScore: 4,
           thumbnailUrl: "",

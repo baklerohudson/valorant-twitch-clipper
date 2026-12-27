@@ -28,23 +28,13 @@ function normAgent(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function countOverlap(detected: Set<string>, teamSet: Set<string>): string[] {
-  const hits: string[] = [];
-  for (const agent of detected) {
-    if (teamSet.has(agent)) hits.push(agent);
-  }
-  return hits;
-}
-
-function isScoreConsistent(
-  snapshots: StreamHudSnapshot[],
+function isSnapScoreConsistent(
+  snap: StreamHudSnapshot,
   leftMaxRounds: number,
   rightMaxRounds: number
 ): boolean {
-  for (const s of snapshots) {
-    if (s.leftScore !== null && s.leftScore > leftMaxRounds) return false;
-    if (s.rightScore !== null && s.rightScore > rightMaxRounds) return false;
-  }
+  if (snap.leftScore !== null && snap.leftScore > leftMaxRounds) return false;
+  if (snap.rightScore !== null && snap.rightScore > rightMaxRounds) return false;
   return true;
 }
 
@@ -63,6 +53,14 @@ export function matchValorantGameToSnapshots(params: {
   const blueAgents = new Set(bluePlayers.map((p) => normAgent(p.agent)));
   const redAgents = new Set(redPlayers.map((p) => normAgent(p.agent)));
 
+  // Exact 10-agent (5v5) matching requires standard 5-player teams with distinct agents
+  if (blueAgents.size !== 5 || redAgents.size !== 5) {
+    return [];
+  }
+
+  const midStartMs = match.startEpochMs + 5 * 60_000;
+  const midEndMs = match.endEpochMs - 5 * 60_000;
+
   // Group in-game snapshots by streamer login
   const byLogin = new Map<string, StreamHudSnapshot[]>();
   for (const snap of snapshots) {
@@ -77,19 +75,13 @@ export function matchValorantGameToSnapshots(params: {
   const hits: VisualMatchHit[] = [];
 
   for (const [login, snaps] of byLogin) {
-    const leftUnion = new Set<string>();
-    const rightUnion = new Set<string>();
     let displayName = snaps[0].twitchDisplayName || login;
     let userId = snaps[0].twitchUserId;
-
     for (const s of snaps) {
       displayName = s.twitchDisplayName || displayName;
       userId = s.twitchUserId || userId;
-      for (const a of s.leftAgents) leftUnion.add(normAgent(a));
-      for (const a of s.rightAgents) rightUnion.add(normAgent(a));
     }
 
-    // Evaluate both orientations (Left=Blue/Right=Red vs Left=Red/Right=Blue)
     const orientations: Array<{
       team: "Blue" | "Red";
       leftTarget: Set<string>;
@@ -118,58 +110,76 @@ export function matchValorantGameToSnapshots(params: {
 
     let best: {
       team: "Blue" | "Red";
-      allyHits: string[];
-      enemyHits: string[];
-      totalHits: number;
+      leftUnion: string[];
+      rightUnion: string[];
+      compatibleCount: number;
       candidates: ValorantPlayer[];
     } | null = null;
 
     for (const o of orientations) {
-      if (!isScoreConsistent(snaps, o.leftMax, o.rightMax)) {
-        continue;
+      const compatible: StreamHudSnapshot[] = [];
+      let midMatchContradicted = false;
+
+      for (const snap of snaps) {
+        const leftNorm = snap.leftAgents.map(normAgent);
+        const rightNorm = snap.rightAgents.map(normAgent);
+
+        const leftMiss = leftNorm.filter((a) => !o.leftTarget.has(a)).length;
+        const rightMiss = rightNorm.filter((a) => !o.rightTarget.has(a)).length;
+        const totalMiss = leftMiss + rightMiss;
+
+        // Mid-match contradiction guard: streamer was playing a different lobby during the middle of this game
+        if (
+          midEndMs > midStartMs &&
+          snap.capturedAtMs >= midStartMs &&
+          snap.capturedAtMs <= midEndMs &&
+          totalMiss >= 3
+        ) {
+          midMatchContradicted = true;
+          break;
+        }
+
+        if (
+          leftMiss === 0 &&
+          rightMiss === 0 &&
+          isSnapScoreConsistent(snap, o.leftMax, o.rightMax)
+        ) {
+          compatible.push(snap);
+        }
       }
-      const allyHits = countOverlap(leftUnion, o.leftTarget);
-      const enemyHits = countOverlap(rightUnion, o.rightTarget);
-      const totalHits = allyHits.length + enemyHits.length;
 
-      const qualifiesStrong =
-        totalHits >= 6 && allyHits.length >= 3 && enemyHits.length >= 3;
-      const qualifiesMulti =
-        totalHits >= 5 &&
-        allyHits.length >= 2 &&
-        enemyHits.length >= 2 &&
-        snaps.length >= 2;
+      if (midMatchContradicted || compatible.length === 0) continue;
 
-      if (!qualifiesStrong && !qualifiesMulti) continue;
+      // Union agents ONLY from zero-contradiction compatible snapshots
+      const leftUnion = new Set<string>();
+      const rightUnion = new Set<string>();
+      for (const snap of compatible) {
+        for (const a of snap.leftAgents) leftUnion.add(normAgent(a));
+        for (const a of snap.rightAgents) rightUnion.add(normAgent(a));
+      }
 
-      if (!best || totalHits > best.totalHits) {
-        best = {
-          team: o.team,
-          allyHits,
-          enemyHits,
-          totalHits,
-          candidates: o.candidates,
-        };
+      // Require exact 10/10 match (all 5 Blue + all 5 Red, 0 contradictions)
+      if (
+        leftUnion.size === o.leftTarget.size &&
+        rightUnion.size === o.rightTarget.size
+      ) {
+        if (!best || compatible.length > best.compatibleCount) {
+          best = {
+            team: o.team,
+            leftUnion: [...leftUnion],
+            rightUnion: [...rightUnion],
+            compatibleCount: compatible.length,
+            candidates: o.candidates,
+          };
+        }
       }
     }
 
     if (!best) continue;
 
-    // Require clear margin over the opposite orientation isn't contradictory
     const relation: "enemy" | "teammate" =
       best.team === searchedTeam ? "teammate" : "enemy";
-    const confidence = Number(
-      Math.min(
-        0.95,
-        0.65 + (best.totalHits / 10) * 0.25 + Math.min(0.05, snaps.length * 0.02)
-      ).toFixed(2)
-    );
-
-    const scoreNote = snaps.some(
-      (s) => s.leftScore !== null || s.rightScore !== null
-    )
-      ? " + score verified"
-      : "";
+    const confidence = best.compatibleCount >= 2 ? 0.98 : 0.95;
 
     hits.push({
       matchId: match.matchId,
@@ -181,20 +191,22 @@ export function matchValorantGameToSnapshots(params: {
       matchedTeam: best.team,
       relation,
       confidence,
-      allyHits: best.allyHits.length,
-      enemyHits: best.enemyHits.length,
-      totalHits: best.totalHits,
-      snapshotCount: snaps.length,
+      allyHits: best.leftUnion.length,
+      enemyHits: best.rightUnion.length,
+      totalHits: best.leftUnion.length + best.rightUnion.length,
+      snapshotCount: best.compatibleCount,
       candidatePlayers: best.candidates,
       matchedAgents: {
-        left: best.allyHits,
-        right: best.enemyHits,
+        left: best.leftUnion,
+        right: best.rightUnion,
       },
-      note: `Visual HUD match (${best.allyHits.length}v${best.enemyHits.length} agents across ${snaps.length} snapshot${snaps.length === 1 ? "" : "s"}${scoreNote})`,
+      note: `Exact 10/10 visual HUD match (${best.leftUnion.length}v${best.rightUnion.length}, 0 contradictions across ${best.compatibleCount} snapshot${best.compatibleCount === 1 ? "" : "s"})`,
     });
   }
 
-  return hits.sort((a, b) => b.confidence - a.confidence || b.totalHits - a.totalHits);
+  return hits.sort(
+    (a, b) => b.confidence - a.confidence || b.snapshotCount - a.snapshotCount
+  );
 }
 
 export interface AutoLearnedMapping {
@@ -212,7 +224,6 @@ export function autoLearnVisualMappings(
   for (const hit of hitsAcrossMatches) {
     const login = hit.twitchUser.login.toLowerCase();
     const list = byLogin.get(login) ?? [];
-    // Deduplicate per matchId
     if (!list.some((x) => x.matchId === hit.matchId)) {
       list.push(hit);
     }
@@ -224,7 +235,6 @@ export function autoLearnVisualMappings(
   for (const [login, hits] of byLogin) {
     if (hits.length < 2) continue;
 
-    // Intersect candidate PUUIDs across every distinct visually matched game
     let commonPuuids = new Set(hits[0].candidatePlayers.map((p) => p.puuid));
     const playerByPuuid = new Map<string, ValorantPlayer>();
     for (const h of hits) {

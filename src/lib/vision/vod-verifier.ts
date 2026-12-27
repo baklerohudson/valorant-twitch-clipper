@@ -126,20 +126,18 @@ export function checkVodThumbnailsAgainstMatch(
   const red = new Set(
     match.players.filter((p) => p.team === "Red").map((p) => normAgent(p.agent))
   );
+  if (blue.size !== 5 || red.size !== 5) return false;
 
-  const countHits = (a: Set<string>, b: Set<string>) => {
-    let n = 0;
-    for (const x of a) if (b.has(x)) n += 1;
-    return n;
+  const isExactOrientation = (leftTarget: Set<string>, rightTarget: Set<string>) => {
+    if (left.size !== leftTarget.size || right.size !== rightTarget.size) {
+      return false;
+    }
+    for (const a of left) if (!leftTarget.has(a)) return false;
+    for (const a of right) if (!rightTarget.has(a)) return false;
+    return true;
   };
 
-  const bAlly = countHits(left, blue);
-  const bEnemy = countHits(right, red);
-  if (bAlly >= 2 && bEnemy >= 2 && bAlly + bEnemy >= 5) return true;
-
-  const rAlly = countHits(left, red);
-  const rEnemy = countHits(right, blue);
-  if (rAlly >= 2 && rEnemy >= 2 && rAlly + rEnemy >= 5) return true;
-
-  return false;
+  return (
+    isExactOrientation(blue, red) || isExactOrientation(red, blue)
+  );
 }

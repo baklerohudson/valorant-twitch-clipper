@@ -25,7 +25,7 @@ export const metadata: Metadata = {
   description:
     "Match recent Valorant games against Twitch archive VODs and compute exact kill timestamps with Demo and Live API support.",
   other: {
-    "darkreader-lock": "",
+    "darkreader-lock": "1",
   },
 };
 
