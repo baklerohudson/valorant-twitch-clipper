@@ -32,7 +32,11 @@ export function getEngineConfig(): EngineEnvConfig {
   const henrikApiKey = (process.env.HENRIK_API_KEY ?? "").trim();
   const twitchClientId = (process.env.TWITCH_CLIENT_ID ?? "").trim();
   const twitchClientSecret = (process.env.TWITCH_CLIENT_SECRET ?? "").trim();
-  const rawLead = Number(process.env.KLIPS_DEFAULT_LEAD_IN_SEC ?? "7");
+  const rawLead = Number(
+    process.env.VTC_DEFAULT_LEAD_IN_SEC ??
+      process.env.KLIPS_DEFAULT_LEAD_IN_SEC ??
+      "7"
+  );
   const defaultLeadInSec =
     Number.isFinite(rawLead) && rawLead >= 0 && rawLead <= 30
       ? Math.round(rawLead)

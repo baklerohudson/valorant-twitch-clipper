@@ -267,9 +267,14 @@ const globalForDb = globalThis as unknown as {
 };
 
 export function getDb(): NodeDatabaseSync {
+  const legacyPath = path.join(process.cwd(), "data", "klips.sqlite");
+  const defaultPath = fs.existsSync(legacyPath)
+    ? legacyPath
+    : path.join(process.cwd(), "data", "vtc.sqlite");
   const targetPath =
+    process.env.VTC_DB_PATH?.trim() ||
     process.env.KLIPS_DB_PATH?.trim() ||
-    path.join(process.cwd(), "data", "klips.sqlite");
+    defaultPath;
 
   if (globalForDb.__klipsDb && globalForDb.__klipsDbPath === targetPath) {
     return globalForDb.__klipsDb;

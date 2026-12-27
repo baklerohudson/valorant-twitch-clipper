@@ -58,9 +58,9 @@ export function TopBar({ activeTab, onTabChange, status }: TopBarProps) {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#8c5bf5] to-[#5f30b3] shadow-[0_0_20px_rgba(140,91,245,0.35)]">
               <Activity className="h-4 w-4 text-white" />
             </div>
-            <div className="leading-tight">
+            <div className="leading-tight" title="Valorant Twitch Clipper">
               <div className="font-display text-lg font-bold tracking-wide text-white">
-                KLIPS <span className="text-[#8c5bf5]">ENGINE</span>
+                VTC <span className="text-[#8c5bf5]">CLIPPER</span>
               </div>
             </div>
           </div>

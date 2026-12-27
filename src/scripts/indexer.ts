@@ -71,7 +71,7 @@ async function main() {
   });
 
   console.log(
-    `[klips-indexer] Starting (language=${opts.language}, max=${opts.maxStreams}, concurrency=${opts.concurrency}, interval=${opts.intervalSec}s, once=${opts.once})`
+    `[vtc-indexer] Starting (language=${opts.language}, max=${opts.maxStreams}, concurrency=${opts.concurrency}, interval=${opts.intervalSec}s, once=${opts.once})`
   );
 
   do {

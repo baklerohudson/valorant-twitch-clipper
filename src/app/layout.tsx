@@ -21,7 +21,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Klips Clone — Valorant × Twitch Matching Engine",
+  title: "VTC — Valorant Twitch Clipper",
   description:
     "Match recent Valorant games against Twitch archive VODs and compute exact kill timestamps with Demo and Live API support.",
   other: {

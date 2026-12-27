@@ -325,7 +325,7 @@ export function MatchDetailPanel({
                     {s.status === "opted_out" && (
                       <span className="inline-flex items-center gap-1 text-rose-300">
                         <ShieldBan className="h-3.5 w-3.5" />
-                        Opted out of Klips
+                        Opted out
                       </span>
                     )}
                   </div>
