@@ -488,6 +488,111 @@ export class KlipsRepository {
     return rows.map((r) => this.mapHudRow(r));
   }
 
+  listFilteredHudSnapshots(options: {
+    agents?: string[];
+    teamA?: string[];
+    teamB?: string[];
+    mode?: "all" | "any";
+    windowMinutes?: number;
+    dedupeByStreamer?: boolean;
+    limit?: number;
+    page?: number;
+    pageSize?: number;
+  }): {
+    snapshots: StreamHudSnapshot[];
+    totalMatches: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+  } {
+    const norm = (name: string) =>
+      name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+
+    const agents = (options.agents ?? []).map(norm).filter(Boolean);
+    const teamA = (options.teamA ?? []).map(norm).filter(Boolean);
+    const teamB = (options.teamB ?? []).map(norm).filter(Boolean);
+    const mode = options.mode === "any" ? "any" : "all";
+    const windowMinutes =
+      typeof options.windowMinutes === "number" && options.windowMinutes > 0
+        ? options.windowMinutes
+        : 0;
+    const dedupeByStreamer = options.dedupeByStreamer ?? true;
+    const effectivePageSize =
+      options.pageSize !== undefined
+        ? Math.max(10, Math.min(100, Math.floor(options.pageSize)))
+        : Math.max(1, Math.min(200, Math.floor(options.limit ?? 60)));
+
+    const rows = (
+      windowMinutes > 0
+        ? this.db
+            .prepare(
+              `SELECT * FROM stream_hud_snapshots
+               WHERE in_game = 1 AND captured_at_ms >= ?
+               ORDER BY captured_at_ms DESC`
+            )
+            .all(Date.now() - windowMinutes * 60_000)
+        : this.db
+            .prepare(
+              `SELECT * FROM stream_hud_snapshots
+               WHERE in_game = 1
+               ORDER BY captured_at_ms DESC`
+            )
+            .all()
+    ) as unknown as Parameters<KlipsRepository["mapHudRow"]>[0][];
+
+    const matched: StreamHudSnapshot[] = [];
+    const seenLogins = new Set<string>();
+
+    for (const row of rows) {
+      const snap = this.mapHudRow(row);
+      const leftSet = new Set(snap.leftAgents.map(norm).filter(Boolean));
+      const rightSet = new Set(snap.rightAgents.map(norm).filter(Boolean));
+
+      if (agents.length > 0) {
+        const allSet = new Set([...leftSet, ...rightSet]);
+        const ok =
+          mode === "any"
+            ? agents.some((a) => allSet.has(a))
+            : agents.every((a) => allSet.has(a));
+        if (!ok) continue;
+      }
+
+      if (teamA.length > 0 || teamB.length > 0) {
+        const normal =
+          teamA.every((a) => leftSet.has(a)) &&
+          teamB.every((a) => rightSet.has(a));
+        const flipped =
+          teamA.every((a) => rightSet.has(a)) &&
+          teamB.every((a) => leftSet.has(a));
+        if (!normal && !flipped) continue;
+      }
+
+      if (dedupeByStreamer) {
+        const loginKey = snap.twitchLogin.toLowerCase();
+        if (seenLogins.has(loginKey)) continue;
+        seenLogins.add(loginKey);
+      }
+
+      matched.push(snap);
+    }
+
+    const totalMatches = matched.length;
+    const totalPages = Math.max(1, Math.ceil(totalMatches / effectivePageSize));
+    const safePage = Math.max(
+      1,
+      Math.min(totalPages, Math.floor(options.page ?? 1))
+    );
+    const start = (safePage - 1) * effectivePageSize;
+
+    return {
+      snapshots: matched.slice(start, start + effectivePageSize),
+      totalMatches,
+      page: safePage,
+      pageSize: effectivePageSize,
+      totalPages,
+    };
+  }
+
   pruneOldSnapshots(olderThanMs: number): number {
     const res = this.db
       .prepare("DELETE FROM stream_hud_snapshots WHERE captured_at_ms < ?")

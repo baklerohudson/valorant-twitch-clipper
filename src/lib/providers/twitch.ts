@@ -513,16 +513,20 @@ export class HelixTwitchProvider implements TwitchProvider {
     language?: string;
     maxStreams?: number;
   }): Promise<LiveTwitchStream[]> {
+    const MAX_LIVE_STREAMS_CEILING = 10_000;
+    const MAX_LIVE_PAGES = 120;
     const language = options?.language?.trim().toLowerCase() ?? "en";
-    const maxStreams = Math.max(
-      1,
-      Math.min(1000, Math.floor(options?.maxStreams ?? 500))
-    );
+    const requestedMax = options?.maxStreams;
+    const maxStreams =
+      requestedMax === undefined || requestedMax === 0
+        ? MAX_LIVE_STREAMS_CEILING
+        : Math.max(1, Math.min(MAX_LIVE_STREAMS_CEILING, Math.floor(requestedMax)));
     const streams: LiveTwitchStream[] = [];
     const seenIds = new Set<string>();
     let cursor: string | undefined;
+    let pagesFetched = 0;
 
-    while (streams.length < maxStreams) {
+    while (streams.length < maxStreams && pagesFetched < MAX_LIVE_PAGES) {
       const pageSize = Math.min(100, maxStreams - streams.length);
       const params = new URLSearchParams({
         game_id: "516575", // VALORANT
@@ -550,12 +554,15 @@ export class HelixTwitchProvider implements TwitchProvider {
         pagination?: { cursor?: string };
       }>(`https://api.twitch.tv/helix/streams?${params.toString()}`);
 
+      pagesFetched += 1;
       const rows = json.data ?? [];
       if (rows.length === 0) break;
 
+      let addedThisPage = 0;
       for (const s of rows) {
         if (seenIds.has(s.id)) continue;
         seenIds.add(s.id);
+        addedThisPage += 1;
         streams.push({
           id: s.id,
           userId: s.user_id,
@@ -570,6 +577,7 @@ export class HelixTwitchProvider implements TwitchProvider {
         if (streams.length >= maxStreams) break;
       }
 
+      if (addedThisPage === 0) break;
       cursor = json.pagination?.cursor;
       if (!cursor) break;
     }

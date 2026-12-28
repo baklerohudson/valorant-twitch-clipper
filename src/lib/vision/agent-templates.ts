@@ -173,6 +173,63 @@ const globalForTemplates = globalThis as unknown as {
   __klipsAgentTemplatesPromise?: Promise<AgentTemplateSet>;
 };
 
+const FALLBACK_AGENT_NAMES = [
+  "Astra",
+  "Breach",
+  "Brimstone",
+  "Chamber",
+  "Clove",
+  "Cypher",
+  "Deadlock",
+  "Fade",
+  "Gekko",
+  "Harbor",
+  "Hush",
+  "Iso",
+  "Jett",
+  "KAY/O",
+  "Killjoy",
+  "Miks",
+  "Neon",
+  "Omen",
+  "Phoenix",
+  "Raze",
+  "Reyna",
+  "Sage",
+  "Skye",
+  "Sova",
+  "Tejo",
+  "Veto",
+  "Viper",
+  "Vyse",
+  "Waylay",
+  "Yoru",
+];
+
+export function getCachedAgentNames(): string[] {
+  if (globalForTemplates.__klipsAgentTemplates) {
+    return globalForTemplates.__klipsAgentTemplates.agents
+      .map((a) => a.displayName)
+      .sort((a, b) => a.localeCompare(b));
+  }
+  const manifestPath = path.join(getIconsDir(), "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(
+        fs.readFileSync(manifestPath, "utf8")
+      ) as ManifestFile;
+      const names = (manifest.agents ?? [])
+        .map((a) => a.displayName)
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+      if (names.length > 0) return names;
+    } catch {
+      // Fall through to static list
+    }
+  }
+  return [...FALLBACK_AGENT_NAMES];
+}
+
 export function getCachedTemplateCount(): number {
   if (globalForTemplates.__klipsAgentTemplates) {
     return globalForTemplates.__klipsAgentTemplates.agents.length;

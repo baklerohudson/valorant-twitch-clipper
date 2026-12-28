@@ -11,10 +11,23 @@ import { ensureAgentTemplates } from "./agent-templates";
 import { parseValorantHud } from "./hud-parser";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const ETAG_TTL_MS = 30 * 60 * 1000;
 
 const globalForIndexer = globalThis as unknown as {
   __klipsIsSweeping?: boolean;
+  __klipsSweepEtags?: Map<string, { etag: string; seenAtMs: number }>;
 };
+
+function getSweepEtagCache(): Map<string, { etag: string; seenAtMs: number }> {
+  if (!globalForIndexer.__klipsSweepEtags) {
+    globalForIndexer.__klipsSweepEtags = new Map();
+  }
+  return globalForIndexer.__klipsSweepEtags;
+}
+
+export function clearSweepEtagCache(): void {
+  globalForIndexer.__klipsSweepEtags?.clear();
+}
 
 export function isIndexerSweeping(): boolean {
   return Boolean(globalForIndexer.__klipsIsSweeping);
@@ -27,6 +40,12 @@ export class SweepAlreadyRunningError extends Error {
   }
 }
 
+export interface PendingAliveStream {
+  stream: LiveTwitchStream;
+  etag: string | null;
+  lastDetectedCount: number;
+}
+
 export function buildThumbnailUrl(templateUrl: string): string {
   return templateUrl
     .replace("{width}", "1280")
@@ -37,11 +56,16 @@ export async function runLiveIndexerSweep(params: {
   language?: string;
   maxStreams?: number;
   concurrency?: number;
+  requireAllAlive?: boolean;
+  useEtagCache?: boolean;
   repo: KlipsRepository;
   twitchProvider: TwitchProvider;
 }): Promise<{
   sweep: IndexerSweepSummary;
   sampleInGameSnapshots: StreamHudSnapshot[];
+  partialInGameSkipped: number;
+  unchanged304: number;
+  incompleteStreams: PendingAliveStream[];
 }> {
   if (globalForIndexer.__klipsIsSweeping) {
     throw new SweepAlreadyRunningError();
@@ -54,15 +78,30 @@ export async function runLiveIndexerSweep(params: {
   const startedAtMs = Date.now();
   const startedAtIso = new Date(startedAtMs).toISOString();
   const language = (params.language ?? "en").trim().toLowerCase() || "en";
-  const maxStreams = Math.max(1, Math.min(1000, params.maxStreams ?? 500));
-  const concurrency = Math.max(1, Math.min(24, params.concurrency ?? 12));
+  const requestedMax = params.maxStreams ?? 0;
+  const maxStreams =
+    requestedMax <= 0 ? 0 : Math.max(1, Math.min(10_000, Math.floor(requestedMax)));
+  const concurrency = Math.max(1, Math.min(24, params.concurrency ?? 16));
+  const requireAllAlive = params.requireAllAlive ?? true;
+  const useEtagCache = params.useEtagCache ?? true;
   const sweepId = crypto.randomUUID();
+
+  const etagCache = getSweepEtagCache();
+  if (useEtagCache) {
+    const cutoff = startedAtMs - ETAG_TTL_MS;
+    for (const [k, v] of etagCache) {
+      if (v.seenAtMs < cutoff) etagCache.delete(k);
+    }
+  }
 
   let streamsFetched = 0;
   let thumbnailsAnalyzed = 0;
   let inGameDetected = 0;
+  let partialInGameSkipped = 0;
+  let unchanged304 = 0;
   let errorMsg: string | null = null;
   const inGameSnapshots: Omit<StreamHudSnapshot, "id">[] = [];
+  const incompleteStreams: PendingAliveStream[] = [];
 
   try {
     const templates = await ensureAgentTemplates();
@@ -76,40 +115,70 @@ export async function runLiveIndexerSweep(params: {
     const workers = Array.from({ length: concurrency }, async () => {
       while (idx < streams.length) {
         const stream = streams[idx++];
+        const loginKey = stream.userLogin.toLowerCase();
         const thumbUrl = buildThumbnailUrl(stream.thumbnailUrl);
         try {
+          const headers: Record<string, string> = {};
+          const cachedEtag = useEtagCache ? etagCache.get(loginKey) : undefined;
+          if (cachedEtag?.etag) {
+            headers["If-None-Match"] = cachedEtag.etag;
+          }
           const res = await fetch(thumbUrl, {
+            headers,
             signal: AbortSignal.timeout(6_000),
             cache: "no-store",
           });
+          if (res.status === 304) {
+            unchanged304 += 1;
+            if (cachedEtag) {
+              etagCache.set(loginKey, { etag: cachedEtag.etag, seenAtMs: Date.now() });
+            }
+            continue;
+          }
           if (!res.ok) continue;
+          const etag = res.headers.get("etag");
+          if (useEtagCache && etag) {
+            etagCache.set(loginKey, { etag, seenAtMs: Date.now() });
+          }
           const buffer = Buffer.from(await res.arrayBuffer());
           const parsed = await parseValorantHud(buffer, templates);
           thumbnailsAnalyzed += 1;
 
           if (parsed.inGame) {
-            inGameDetected += 1;
-            inGameSnapshots.push({
-              streamId: stream.id,
-              twitchUserId: stream.userId,
-              twitchLogin: stream.userLogin,
-              twitchDisplayName: stream.userName,
-              streamTitle: stream.title,
-              language: stream.language,
-              viewerCount: stream.viewerCount,
-              capturedAtMs: Date.now(),
-              inGame: true,
-              hudConfidence: parsed.hudConfidence,
-              leftAgents: parsed.leftAgents
-                .filter((s) => s.present && s.agent)
-                .map((s) => s.agent!),
-              rightAgents: parsed.rightAgents
-                .filter((s) => s.present && s.agent)
-                .map((s) => s.agent!),
-              leftScore: parsed.leftScore,
-              rightScore: parsed.rightScore,
-              thumbnailUrl: thumbUrl,
-            });
+            const leftAgents = parsed.leftAgents
+              .filter((s) => s.present && s.agent)
+              .map((s) => s.agent!);
+            const rightAgents = parsed.rightAgents
+              .filter((s) => s.present && s.agent)
+              .map((s) => s.agent!);
+
+            if (!requireAllAlive || parsed.allAlive) {
+              inGameDetected += 1;
+              inGameSnapshots.push({
+                streamId: stream.id,
+                twitchUserId: stream.userId,
+                twitchLogin: stream.userLogin,
+                twitchDisplayName: stream.userName,
+                streamTitle: stream.title,
+                language: stream.language,
+                viewerCount: stream.viewerCount,
+                capturedAtMs: Date.now(),
+                inGame: true,
+                hudConfidence: parsed.hudConfidence,
+                leftAgents,
+                rightAgents,
+                leftScore: parsed.leftScore,
+                rightScore: parsed.rightScore,
+                thumbnailUrl: thumbUrl,
+              });
+            } else {
+              partialInGameSkipped += 1;
+              incompleteStreams.push({
+                stream,
+                etag,
+                lastDetectedCount: leftAgents.length + rightAgents.length,
+              });
+            }
           }
         } catch {
           // Skip individual unreachable thumbnails without aborting the sweep
@@ -159,6 +228,131 @@ export async function runLiveIndexerSweep(params: {
   return {
     sweep,
     sampleInGameSnapshots: inGameSnapshots.slice(0, 25),
+    partialInGameSkipped,
+    unchanged304,
+    incompleteStreams,
+  };
+}
+
+export async function repollIncompleteStreamsForAllAlive(params: {
+  pending: PendingAliveStream[];
+  concurrency?: number;
+  repo: KlipsRepository;
+}): Promise<{
+  checked: number;
+  unchanged304: number;
+  refreshed: number;
+  capturedSnapshots: StreamHudSnapshot[];
+  stillPending: PendingAliveStream[];
+}> {
+  if (params.pending.length === 0) {
+    return {
+      checked: 0,
+      unchanged304: 0,
+      refreshed: 0,
+      capturedSnapshots: [],
+      stillPending: [],
+    };
+  }
+
+  const templates = await ensureAgentTemplates();
+  const concurrency = Math.max(1, Math.min(24, params.concurrency ?? 12));
+  const capturedSnapshots: Omit<StreamHudSnapshot, "id">[] = [];
+  const stillPending: PendingAliveStream[] = [];
+  let checked = 0;
+  let unchanged304 = 0;
+  let refreshed = 0;
+
+  let idx = 0;
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (idx < params.pending.length) {
+      const item = params.pending[idx++];
+      const thumbUrl = buildThumbnailUrl(item.stream.thumbnailUrl);
+      checked += 1;
+      try {
+        const headers: Record<string, string> = {};
+        if (item.etag) {
+          headers["If-None-Match"] = item.etag;
+        }
+        const res = await fetch(thumbUrl, {
+          headers,
+          signal: AbortSignal.timeout(6_000),
+          cache: "no-store",
+        });
+
+        if (res.status === 304) {
+          unchanged304 += 1;
+          stillPending.push(item);
+          continue;
+        }
+        if (!res.ok) {
+          // Stream offline or unreachable — drop from pending list
+          continue;
+        }
+
+        refreshed += 1;
+        const newEtag = res.headers.get("etag") ?? item.etag;
+        if (newEtag) {
+          getSweepEtagCache().set(item.stream.userLogin.toLowerCase(), {
+            etag: newEtag,
+            seenAtMs: Date.now(),
+          });
+        }
+        const buffer = Buffer.from(await res.arrayBuffer());
+        const parsed = await parseValorantHud(buffer, templates);
+
+        if (parsed.allAlive) {
+          const leftAgents = parsed.leftAgents
+            .filter((s) => s.present && s.agent)
+            .map((s) => s.agent!);
+          const rightAgents = parsed.rightAgents
+            .filter((s) => s.present && s.agent)
+            .map((s) => s.agent!);
+          capturedSnapshots.push({
+            streamId: item.stream.id,
+            twitchUserId: item.stream.userId,
+            twitchLogin: item.stream.userLogin,
+            twitchDisplayName: item.stream.userName,
+            streamTitle: item.stream.title,
+            language: item.stream.language,
+            viewerCount: item.stream.viewerCount,
+            capturedAtMs: Date.now(),
+            inGame: true,
+            hudConfidence: parsed.hudConfidence,
+            leftAgents,
+            rightAgents,
+            leftScore: parsed.leftScore,
+            rightScore: parsed.rightScore,
+            thumbnailUrl: thumbUrl,
+          });
+        } else if (parsed.inGame) {
+          const leftCount = parsed.leftAgents.filter((s) => s.present && s.agent).length;
+          const rightCount = parsed.rightAgents.filter((s) => s.present && s.agent).length;
+          stillPending.push({
+            stream: item.stream,
+            etag: newEtag,
+            lastDetectedCount: leftCount + rightCount,
+          });
+        }
+      } catch {
+        // Skip transient errors without losing the pending item
+        stillPending.push(item);
+      }
+    }
+  });
+
+  await Promise.all(workers);
+
+  if (capturedSnapshots.length > 0) {
+    params.repo.insertHudSnapshots(capturedSnapshots);
+  }
+
+  return {
+    checked,
+    unchanged304,
+    refreshed,
+    capturedSnapshots,
+    stillPending,
   };
 }
 
@@ -166,11 +360,13 @@ export async function runVodBackfillSweep(params: {
   language?: string;
   maxVods?: number;
   concurrency?: number;
+  requireAllAlive?: boolean;
   repo: KlipsRepository;
   twitchProvider: TwitchProvider;
 }): Promise<{
   sweep: IndexerSweepSummary;
   sampleInGameSnapshots: StreamHudSnapshot[];
+  partialInGameSkipped: number;
 }> {
   if (globalForIndexer.__klipsIsSweeping) {
     throw new SweepAlreadyRunningError();
@@ -187,11 +383,13 @@ export async function runVodBackfillSweep(params: {
   const language = (params.language ?? "en").trim().toLowerCase() || "en";
   const maxVods = Math.max(1, Math.min(500, params.maxVods ?? 150));
   const concurrency = Math.max(1, Math.min(24, params.concurrency ?? 12));
+  const requireAllAlive = params.requireAllAlive ?? true;
   const sweepId = crypto.randomUUID();
 
   let streamsFetched = 0;
   let thumbnailsAnalyzed = 0;
   let inGameDetected = 0;
+  let partialInGameSkipped = 0;
   let errorMsg: string | null = null;
   const inGameSnapshots: Omit<StreamHudSnapshot, "id">[] = [];
 
@@ -224,30 +422,34 @@ export async function runVodBackfillSweep(params: {
           thumbnailsAnalyzed += 1;
 
           if (parsed.inGame) {
-            inGameDetected += 1;
-            const midpointMs =
-              vod.startEpochMs + Math.floor(vod.durationSec * 500);
-            inGameSnapshots.push({
-              streamId: `vod-${vod.id}`,
-              twitchUserId: vod.userId,
-              twitchLogin: vod.userLogin,
-              twitchDisplayName: vod.userName,
-              streamTitle: vod.title,
-              language,
-              viewerCount: vod.viewCount,
-              capturedAtMs: midpointMs,
-              inGame: true,
-              hudConfidence: parsed.hudConfidence,
-              leftAgents: parsed.leftAgents
-                .filter((s) => s.present && s.agent)
-                .map((s) => s.agent!),
-              rightAgents: parsed.rightAgents
-                .filter((s) => s.present && s.agent)
-                .map((s) => s.agent!),
-              leftScore: parsed.leftScore,
-              rightScore: parsed.rightScore,
-              thumbnailUrl: thumbUrl,
-            });
+            if (!requireAllAlive || parsed.allAlive) {
+              inGameDetected += 1;
+              const midpointMs =
+                vod.startEpochMs + Math.floor(vod.durationSec * 500);
+              inGameSnapshots.push({
+                streamId: `vod-${vod.id}`,
+                twitchUserId: vod.userId,
+                twitchLogin: vod.userLogin,
+                twitchDisplayName: vod.userName,
+                streamTitle: vod.title,
+                language,
+                viewerCount: vod.viewCount,
+                capturedAtMs: midpointMs,
+                inGame: true,
+                hudConfidence: parsed.hudConfidence,
+                leftAgents: parsed.leftAgents
+                  .filter((s) => s.present && s.agent)
+                  .map((s) => s.agent!),
+                rightAgents: parsed.rightAgents
+                  .filter((s) => s.present && s.agent)
+                  .map((s) => s.agent!),
+                leftScore: parsed.leftScore,
+                rightScore: parsed.rightScore,
+                thumbnailUrl: thumbUrl,
+              });
+            } else {
+              partialInGameSkipped += 1;
+            }
           }
         } catch {
           // Skip individual unreachable VOD thumbnail
@@ -297,6 +499,7 @@ export async function runVodBackfillSweep(params: {
   return {
     sweep,
     sampleInGameSnapshots: inGameSnapshots.slice(0, 25),
+    partialInGameSkipped,
   };
 }
 

@@ -19,11 +19,11 @@ export const LEFT_AGENT_SLOTS: HudBox[] = [
 
 // Right team agent icons (index 0 = innermost next to score, index 4 = outermost right)
 export const RIGHT_AGENT_SLOTS: HudBox[] = [
-  { x: 781, y: 19, w: 28, h: 28 },
-  { x: 825, y: 19, w: 28, h: 28 },
-  { x: 869, y: 19, w: 28, h: 28 },
-  { x: 913, y: 19, w: 28, h: 28 },
-  { x: 957, y: 19, w: 28, h: 28 },
+  { x: 780, y: 19, w: 28, h: 28 },
+  { x: 824, y: 19, w: 28, h: 28 },
+  { x: 868, y: 19, w: 28, h: 28 },
+  { x: 912, y: 19, w: 28, h: 28 },
+  { x: 956, y: 19, w: 28, h: 28 },
 ];
 
 export const ALLY_SCORE_BOX: HudBox = { x: 534, y: 24, w: 30, h: 18 };

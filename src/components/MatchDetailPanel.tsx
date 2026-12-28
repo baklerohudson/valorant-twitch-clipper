@@ -55,7 +55,9 @@ export function MatchDetailPanel({
   );
   const [povFilter, setPovFilter] = useState<ClipPovFilter>("all");
   const [delayOffsetSec, setDelayOffsetSec] = useState<number>(0);
-  const [showDiagnostics, setShowDiagnostics] = useState<boolean>(true);
+  const [showDiagnostics, setShowDiagnostics] = useState<boolean>(
+    matchResult.streamers.length === 0 && matchResult.clips.length === 0
+  );
   const [showUnverified, setShowUnverified] = useState<boolean>(false);
   const [dismissedKeys, setDismissedKeys] = useState<string[]>([]);
   const [localLeadInSec, setLocalLeadInSec] = useState<number>(leadInSec);
@@ -185,7 +187,7 @@ export function MatchDetailPanel({
   return (
     <div className="space-y-5">
       {/* Match Header */}
-      <div className="rounded-2xl border border-[#22304a] bg-[#121c30] p-5">
+      <div className="rounded-xl border border-white/[0.08] bg-[#131722] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -208,17 +210,17 @@ export function MatchDetailPanel({
                 {statusMeta.label}
               </span>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#8c98af]">
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#8f98ab]">
               <span>{matchResult.match.mode}</span>
               <span>
                 Agent:{" "}
-                <strong className="font-semibold text-[#eef2f8]">
+                <strong className="font-semibold text-[#f1f3f8]">
                   {matchResult.searchedPlayerAgent}
                 </strong>
               </span>
               <span className="tnum">
                 K/D/A:{" "}
-                <strong className="font-semibold text-[#eef2f8]">
+                <strong className="font-semibold text-[#f1f3f8]">
                   {matchResult.searchedPlayerStats.kills}/
                   {matchResult.searchedPlayerStats.deaths}/
                   {matchResult.searchedPlayerStats.assists}
@@ -230,31 +232,30 @@ export function MatchDetailPanel({
               </span>
             </div>
           </div>
-          <div className="font-mono text-[11px] text-[#6d7c98]">
+          <div className="font-mono text-[11px] text-[#6b758a]">
             ID: {matchResult.match.matchId}
           </div>
         </div>
 
         {/* Detected Streamers Row */}
-        <div className="mt-5 border-t border-[#22304a]/80 pt-4">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8c98af]">
-            <Radio className="h-3.5 w-3.5 text-[#8c5bf5]" />
-            Detected Streamers ({matchResult.streamers.length})
+        <div className="mt-4 border-t border-white/[0.07] pt-4">
+          <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-[#8f98ab]">
+            <Radio className="h-3.5 w-3.5 text-[#9146ff]" />
+            Detected streamers ({matchResult.streamers.length})
           </div>
 
           {matchResult.streamers.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#22304a] bg-[#0b1322]/60 px-4 py-3 text-sm text-[#8c98af]">
-              No Twitch streamers were resolved among the 9 other players in
-              this match. Check the{" "}
-              <span className="text-[#eef2f8]">Pipeline Diagnostics</span> table
-              below to inspect every player or map a Riot ID manually.
+            <div className="rounded-lg border border-dashed border-white/[0.1] bg-[#090b10]/60 px-4 py-3 text-sm text-[#8f98ab]">
+              No Twitch streamers matched this game yet. Expand{" "}
+              <span className="text-[#f1f3f8]">Pipeline diagnostics</span> below
+              to inspect all players or add a manual mapping.
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {matchResult.streamers.map((s) => (
                 <div
                   key={`${s.player.puuid}-${s.twitchUser.login}`}
-                  className="rounded-xl border border-[#22304a] bg-[#0b1322]/80 p-3.5"
+                  className="rounded-lg border border-white/[0.08] bg-[#090b10] p-3.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -279,13 +280,13 @@ export function MatchDetailPanel({
                           {s.relation}
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate text-xs text-[#8c98af]">
+                      <div className="mt-0.5 truncate text-xs text-[#8f98ab]">
                         {s.player.name}#{s.player.tag} · {s.player.agent}
                       </div>
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <span className="inline-flex items-center rounded-md border border-[#2f4264] bg-[#17233a] px-2 py-0.5 text-[10px] font-semibold text-[#ccb7ff]">
+                      <span className="inline-flex items-center rounded-md border border-white/[0.14] bg-[#191f2d] px-2 py-0.5 text-[10px] font-semibold text-[#ccb7ff]">
                         {identityMethodLabel(s.method)} ·{" "}
                         <span className="ml-1 tnum">
                           {Math.round(s.confidence * 100)}%
@@ -331,7 +332,7 @@ export function MatchDetailPanel({
                   </div>
 
                   {s.verificationEvidence && (
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#8c98af]">
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#8f98ab]">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
                         <span className="truncate">{s.verificationEvidence}</span>
@@ -359,8 +360,8 @@ export function MatchDetailPanel({
                   {s.teamConfirmedOnly &&
                     s.candidatePlayers &&
                     s.candidatePlayers.length > 0 && (
-                      <div className="mt-2.5 border-t border-[#22304a]/70 pt-2">
-                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#8c98af]">
+                      <div className="mt-2.5 border-t border-white/[0.08]/70 pt-2">
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#8f98ab]">
                           Confirm Player → Save PUUID
                         </label>
                         <select
@@ -374,7 +375,7 @@ export function MatchDetailPanel({
                               );
                             }
                           }}
-                          className="mt-1 h-8 w-full rounded-lg border border-[#2f4264] bg-[#121c30] px-2 text-xs text-white focus:border-[#8c5bf5] focus:outline-none"
+                          className="mt-1 h-8 w-full rounded-lg border border-white/[0.14] bg-[#131722] px-2 text-xs text-white focus:border-[#9146ff] focus:outline-none"
                         >
                           <option value="" disabled>
                             Pick which player is @{s.twitchUser.displayName}…
@@ -421,7 +422,7 @@ export function MatchDetailPanel({
                   {visibleUnverified.map((c) => (
                     <div
                       key={`${c.player.puuid}-${c.twitchUser.login}`}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#22304a] bg-[#0b1322]/90 px-3 py-2.5 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#090b10]/90 px-3 py-2.5 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -435,10 +436,10 @@ export function MatchDetailPanel({
                           >
                             @{c.twitchUser.displayName}
                           </a>
-                          <span className="text-[#8c98af]">
+                          <span className="text-[#8f98ab]">
                             for {c.player.name}#{c.player.tag} ({c.player.agent})
                           </span>
-                          <span className="rounded border border-[#2f4264] bg-[#17233a] px-1.5 py-0.5 text-[10px] text-[#cbd5e1]">
+                          <span className="rounded border border-white/[0.14] bg-[#191f2d] px-1.5 py-0.5 text-[10px] text-[#cbd5e1]">
                             {identityMethodLabel(c.method)}
                           </span>
                           {c.overlapPct !== undefined && (
@@ -447,7 +448,7 @@ export function MatchDetailPanel({
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-[#8c98af]">
+                        <div className="mt-0.5 text-[11px] text-[#8f98ab]">
                           {c.verificationEvidence}
                         </div>
                       </div>
@@ -496,13 +497,13 @@ export function MatchDetailPanel({
       {matchResult.clips.length > 0 && (
         <div className="grid gap-5 xl:grid-cols-12">
           {/* Ranked Clips List */}
-          <div className="rounded-2xl border border-[#22304a] bg-[#121c30] p-4 xl:col-span-5">
+          <div className="rounded-xl border border-white/[0.08] bg-[#131722] p-4 xl:col-span-5">
             <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8c98af]">
-                <Sparkles className="h-3.5 w-3.5 text-[#8c5bf5]" />
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#8f98ab]">
+                <Sparkles className="h-3.5 w-3.5 text-[#9146ff]" />
                 Ranked Clips ({filteredClips.length})
               </div>
-              <span className="text-[11px] text-[#6d7c98]">
+              <span className="text-[11px] text-[#6b758a]">
                 Sorted by impact
               </span>
             </div>
@@ -529,8 +530,8 @@ export function MatchDetailPanel({
                   onClick={() => setPovFilter(pill.id)}
                   className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                     povFilter === pill.id
-                      ? "border-[#8c5bf5]/60 bg-[#8c5bf5]/20 text-white"
-                      : "border-[#22304a] bg-[#0b1322] text-[#8c98af] hover:text-white"
+                      ? "border-[#9146ff]/60 bg-[#9146ff]/20 text-white"
+                      : "border-white/[0.08] bg-[#090b10] text-[#8f98ab] hover:text-white"
                   }`}
                 >
                   {pill.label}
@@ -540,7 +541,7 @@ export function MatchDetailPanel({
 
             <div className="space-y-2">
               {filteredClips.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#22304a] bg-[#0b1322]/60 p-4 text-center text-xs text-[#8c98af]">
+                <div className="rounded-xl border border-dashed border-white/[0.08] bg-[#090b10]/60 p-4 text-center text-xs text-[#8f98ab]">
                   No clips in this POV filter.
                 </div>
               ) : (
@@ -559,8 +560,8 @@ export function MatchDetailPanel({
                       onClick={() => setSelectedClipId(clip.id)}
                       className={`w-full rounded-xl border p-3 text-left transition ${
                         selected
-                          ? "border-[#8c5bf5]/70 bg-[#8c5bf5]/15 shadow-[0_0_0_1px_rgba(140,91,245,0.25)]"
-                          : "border-[#22304a] bg-[#0b1322]/70 hover:border-[#2f4264] hover:bg-[#17233a]"
+                          ? "border-[#9146ff]/70 bg-[#9146ff]/15 shadow-[0_0_0_1px_rgba(140,91,245,0.25)]"
+                          : "border-white/[0.08] bg-[#090b10]/70 hover:border-white/[0.14] hover:bg-[#191f2d]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -570,8 +571,8 @@ export function MatchDetailPanel({
                               clip.badge === "Ace"
                                 ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40"
                                 : clip.badge === "4K"
-                                  ? "bg-[#8c5bf5]/25 text-[#e2d6ff] ring-1 ring-[#8c5bf5]/50"
-                                  : "bg-[#1c2b47] text-[#cbd5e1]"
+                                  ? "bg-[#9146ff]/25 text-[#e2d6ff] ring-1 ring-[#9146ff]/50"
+                                  : "bg-[#20283a] text-[#cbd5e1]"
                             }`}
                           >
                             {clip.badge}
@@ -585,9 +586,9 @@ export function MatchDetailPanel({
                         </span>
                       </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8c98af]">
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8f98ab]">
                         <span className="inline-flex items-center gap-1">
-                          <Crosshair className="h-3 w-3 text-[#8c5bf5]" />
+                          <Crosshair className="h-3 w-3 text-[#9146ff]" />
                           {roleLabel} · @{clip.streamer.twitchDisplayName}
                         </span>
                         <span>{clip.weapon}</span>
@@ -601,14 +602,14 @@ export function MatchDetailPanel({
 
           {/* VOD Timestamp Player & Math Tuner */}
           {activeClip && computedTiming && (
-          <div className="space-y-4 rounded-2xl border border-[#22304a] bg-[#121c30] p-4 xl:col-span-7">
+          <div className="space-y-4 rounded-xl border border-white/[0.08] bg-[#131722] p-4 xl:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-bold text-white">
                   @{activeClip.streamer.twitchDisplayName} · Round{" "}
                   {activeClip.roundNumber} ({activeClip.badge})
                 </div>
-                <div className="text-xs text-[#8c98af]">
+                <div className="text-xs text-[#8f98ab]">
                   {activeClip.vod.title}
                 </div>
               </div>
@@ -616,7 +617,7 @@ export function MatchDetailPanel({
                 href={computedTiming.directUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#7645d6] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#8c5bf5]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#9146ff] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#9146ff]"
               >
                 Open at {computedTiming.timestampStr}
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -624,7 +625,7 @@ export function MatchDetailPanel({
             </div>
 
             {effectiveMode === "live" ? (
-              <div className="aspect-video overflow-hidden rounded-xl border border-[#22304a] bg-black">
+              <div className="aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-black">
                 <iframe
                   key={computedTiming.embedUrl}
                   src={computedTiming.embedUrl}
@@ -634,13 +635,13 @@ export function MatchDetailPanel({
                 />
               </div>
             ) : (
-              <div className="rounded-xl border border-[#22304a] bg-gradient-to-br from-[#16102d] via-[#0e1528] to-[#0b1322] p-4">
+              <div className="rounded-xl border border-white/[0.08] bg-gradient-to-br from-[#16102d] via-[#0e1528] to-[#090b10] p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#8c5bf5]/40 bg-[#8c5bf5]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#d9cbff]">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#9146ff]/40 bg-[#9146ff]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#d9cbff]">
                     <Clock className="h-3 w-3" />
                     Demo VOD Timestamp Preview
                   </span>
-                  <span className="font-mono text-xs text-[#8c98af] tnum">
+                  <span className="font-mono text-xs text-[#8f98ab] tnum">
                     VOD #{activeClip.vod.id} · {activeClip.vod.durationStr}
                   </span>
                 </div>
@@ -682,7 +683,7 @@ export function MatchDetailPanel({
 
                 {/* Timeline progress bar inside the VOD */}
                 <div className="mt-4">
-                  <div className="mb-1 flex justify-between text-[11px] text-[#8c98af] tnum">
+                  <div className="mb-1 flex justify-between text-[11px] text-[#8f98ab] tnum">
                     <span>0s</span>
                     <span>
                       Kill lands at {formatTwitchSeek(computedTiming.seekSec)} /{" "}
@@ -690,9 +691,9 @@ export function MatchDetailPanel({
                     </span>
                     <span>{activeClip.vod.durationStr}</span>
                   </div>
-                  <div className="relative h-2.5 overflow-hidden rounded-full bg-[#1c2b47]">
+                  <div className="relative h-2.5 overflow-hidden rounded-full bg-[#20283a]">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#5f30b3] to-[#8c5bf5]"
+                      className="h-full rounded-full bg-gradient-to-r from-[#5f30b3] to-[#9146ff]"
                       style={{
                         width: `${Math.min(
                           100,
@@ -709,8 +710,8 @@ export function MatchDetailPanel({
                 </div>
 
                 {/* Generated Twitch Embed URL */}
-                <div className="mt-4 rounded-lg border border-[#22304a] bg-[#0b1322] p-2.5">
-                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#6d7c98]">
+                <div className="mt-4 rounded-lg border border-white/[0.08] bg-[#090b10] p-2.5">
+                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#6b758a]">
                     <Link2 className="h-3 w-3" />
                     Generated Twitch Embed URL
                   </div>
@@ -722,11 +723,11 @@ export function MatchDetailPanel({
             )}
 
             {/* Interactive Offset & Lead-In Sliders */}
-            <div className="grid gap-3 rounded-xl border border-[#22304a] bg-[#0b1322]/70 p-3.5 sm:grid-cols-2">
+            <div className="grid gap-3 rounded-lg border border-white/[0.08] bg-[#090b10] p-3.5 sm:grid-cols-2">
               <label className="block space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium text-[#cbd5e1]">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#8c5bf5]" />
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#9146ff]" />
                     Pre-kill lead-in
                   </span>
                   <span className="font-mono text-[#ccb7ff] tnum">
@@ -740,7 +741,7 @@ export function MatchDetailPanel({
                   step={1}
                   value={localLeadInSec}
                   onChange={(e) => setLocalLeadInSec(Number(e.target.value))}
-                  className="w-full accent-[#8c5bf5]"
+                  className="w-full accent-[#9146ff]"
                 />
               </label>
 
@@ -761,7 +762,7 @@ export function MatchDetailPanel({
                   step={1}
                   value={delayOffsetSec}
                   onChange={(e) => setDelayOffsetSec(Number(e.target.value))}
-                  className="w-full accent-[#8c5bf5]"
+                  className="w-full accent-[#9146ff]"
                 />
               </label>
             </div>
@@ -771,27 +772,27 @@ export function MatchDetailPanel({
       )}
 
       {/* Pipeline Diagnostics Table */}
-      <div className="rounded-2xl border border-[#22304a] bg-[#121c30]">
+      <div className="rounded-xl border border-white/[0.08] bg-[#131722]">
         <button
           type="button"
           onClick={() => setShowDiagnostics((v) => !v)}
-          className="flex w-full items-center justify-between px-5 py-3.5 text-left transition hover:bg-[#17233a]/60"
+          className="flex w-full items-center justify-between px-5 py-3 text-left transition hover:bg-white/[0.03]"
         >
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Users className="h-4 w-4 text-[#8c5bf5]" />
-            Pipeline Diagnostics — All 9 Other Players
+          <div className="flex items-center gap-2 text-sm font-medium text-white">
+            <Users className="h-4 w-4 text-[#9146ff]" />
+            Pipeline diagnostics (all 9 other players)
           </div>
           {showDiagnostics ? (
-            <ChevronUp className="h-4 w-4 text-[#8c98af]" />
+            <ChevronUp className="h-4 w-4 text-[#8f98ab]" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-[#8c98af]" />
+            <ChevronDown className="h-4 w-4 text-[#8f98ab]" />
           )}
         </button>
 
         {showDiagnostics && (
-          <div className="overflow-x-auto border-t border-[#22304a]">
+          <div className="overflow-x-auto border-t border-white/[0.08]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#0b1322]/70 text-[11px] uppercase tracking-wider text-[#6d7c98]">
+              <thead className="bg-[#090b10] text-[11px] font-medium text-[#8f98ab]">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold">Player</th>
                   <th className="px-3 py-2.5 font-semibold">Team</th>
@@ -803,18 +804,18 @@ export function MatchDetailPanel({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#22304a]/70">
+              <tbody className="divide-y divide-white/[0.06]/70">
                 {matchResult.diagnostics.map((d) => (
                   <tr
                     key={d.player.puuid}
-                    className="transition hover:bg-[#17233a]/40"
+                    className="transition hover:bg-[#191f2d]/40"
                   >
                     <td className="px-4 py-2.5">
                       <div className="font-semibold text-white">
                         {d.player.name}
-                        <span className="text-[#6d7c98]">#{d.player.tag}</span>
+                        <span className="text-[#6b758a]">#{d.player.tag}</span>
                       </div>
-                      <div className="text-[11px] text-[#8c98af]">
+                      <div className="text-[11px] text-[#8f98ab]">
                         {d.player.agent} · {d.player.rank}
                       </div>
                     </td>
@@ -833,10 +834,10 @@ export function MatchDetailPanel({
                       <span
                         className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                           d.method === "unmatched"
-                            ? "border-[#22304a] bg-[#0b1322] text-[#6d7c98]"
+                            ? "border-white/[0.08] bg-[#090b10] text-[#6b758a]"
                             : d.method === "opted_out"
                               ? "border-rose-500/35 bg-rose-500/15 text-rose-200"
-                              : "border-[#8c5bf5]/40 bg-[#8c5bf5]/15 text-[#d7c8ff]"
+                              : "border-[#9146ff]/40 bg-[#9146ff]/15 text-[#d7c8ff]"
                         }`}
                       >
                         {identityMethodLabel(d.method)}
@@ -845,7 +846,7 @@ export function MatchDetailPanel({
                           : ""}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-[#8c98af]">
+                    <td className="px-3 py-2.5 font-mono text-[11px] text-[#8f98ab]">
                       {d.candidateLogins.length > 0
                         ? d.candidateLogins.join(", ")
                         : "—"}
@@ -856,13 +857,13 @@ export function MatchDetailPanel({
                         <button
                           type="button"
                           onClick={() => onQuickMapPlayer(d.player)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[#8c5bf5]/40 bg-[#8c5bf5]/10 px-2.5 py-1 text-[11px] font-semibold text-[#ccb7ff] transition hover:bg-[#8c5bf5]/25"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#9146ff]/40 bg-[#9146ff]/10 px-2.5 py-1 text-[11px] font-semibold text-[#ccb7ff] transition hover:bg-[#9146ff]/25"
                         >
                           <UserPlus className="h-3 w-3" />
                           Map Twitch
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#6d7c98]">—</span>
+                        <span className="text-[11px] text-[#6b758a]">—</span>
                       )}
                     </td>
                   </tr>
@@ -889,11 +890,11 @@ function MathCell({
     <div
       className={`rounded-lg border px-3 py-2 ${
         accent
-          ? "border-[#8c5bf5]/55 bg-[#8c5bf5]/18"
-          : "border-[#22304a] bg-[#0b1322]/90"
+          ? "border-[#9146ff]/50 bg-[#9146ff]/15"
+          : "border-white/[0.08] bg-[#090b10]"
       }`}
     >
-      <div className="text-[10px] font-medium uppercase tracking-wider text-[#8c98af]">
+      <div className="text-[10px] font-medium uppercase tracking-wider text-[#8f98ab]">
         {label}
       </div>
       <div

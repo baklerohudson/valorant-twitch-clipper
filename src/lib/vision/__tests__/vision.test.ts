@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDatabase } from "@/lib/db";
 import { KlipsRepository } from "@/lib/db/repository";
 import { buildRankedClips } from "@/lib/engine/highlight-ranker";
@@ -8,6 +8,17 @@ import {
   matchValorantGameToSnapshots,
 } from "@/lib/engine/visual-matcher";
 import { computeVodSeekTiming } from "@/lib/engine/vod-matcher";
+import { HelixTwitchProvider } from "@/lib/providers/twitch";
+import {
+  getIndexerDaemonStatus,
+  stopIndexerDaemon,
+} from "@/lib/vision/daemon";
+import { RIGHT_AGENT_SLOTS } from "@/lib/vision/hud-layout";
+import {
+  clearSweepEtagCache,
+  repollIncompleteStreamsForAllAlive,
+  runLiveIndexerSweep,
+} from "@/lib/vision/indexer";
 import type {
   MatchedStreamer,
   StreamHudSnapshot,
@@ -678,5 +689,405 @@ describe("bare username false-positive suppression", () => {
     expect(scan.matches[0].streamers[0].verificationStatus).toBe("verified");
     expect(scan.matches[0].clips).toHaveLength(1);
     expect(scan.matches[0].clips[0].timing.timestampStr).toBe("20m02s");
+  });
+});
+
+describe("HUD alignment and ETag re-polling", () => {
+  it("keeps right-side agent slot x-coordinates aligned at -1px", () => {
+    expect(RIGHT_AGENT_SLOTS.map((b) => b.x)).toEqual([
+      780, 824, 868, 912, 956,
+    ]);
+  });
+
+  it("sends If-None-Match and keeps 304 streams pending while dropping 404 streams", async () => {
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const pending = [
+      {
+        stream: {
+          id: "s-304",
+          userId: "u-304",
+          userLogin: "stilllive",
+          userName: "StillLive",
+          title: "Ranked",
+          language: "en",
+          viewerCount: 25,
+          thumbnailUrl:
+            "https://static-cdn.jtvnw.net/previews-ttv/live_user_stilllive-{width}x{height}.jpg",
+          startedAtIso: new Date().toISOString(),
+        },
+        etag: '"abc-etag"',
+        lastDetectedCount: 7,
+      },
+      {
+        stream: {
+          id: "s-404",
+          userId: "u-404",
+          userLogin: "wentoffline",
+          userName: "WentOffline",
+          title: "Ranked",
+          language: "en",
+          viewerCount: 10,
+          thumbnailUrl:
+            "https://static-cdn.jtvnw.net/previews-ttv/live_user_wentoffline-{width}x{height}.jpg",
+          startedAtIso: new Date().toISOString(),
+        },
+        etag: '"def-etag"',
+        lastDetectedCount: 6,
+      },
+    ];
+
+    const seenHeaders = new Map<string, string | null>();
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        seenHeaders.set(url, h.get("If-None-Match"));
+        if (url.includes("stilllive")) {
+          return new Response(null, { status: 304 });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+    try {
+      const result = await repollIncompleteStreamsForAllAlive({
+        pending,
+        concurrency: 2,
+        repo,
+      });
+
+      expect(result.checked).toBe(2);
+      expect(result.unchanged304).toBe(1);
+      expect(result.refreshed).toBe(0);
+      expect(result.capturedSnapshots).toHaveLength(0);
+      expect(result.stillPending).toHaveLength(1);
+      expect(result.stillPending[0].stream.userLogin).toBe("stilllive");
+      expect(
+        seenHeaders.get(
+          "https://static-cdn.jtvnw.net/previews-ttv/live_user_stilllive-1280x720.jpg"
+        )
+      ).toBe('"abc-etag"');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("paginates getLiveValorantStreams past 1,000 when maxStreams is 0 (all)", async () => {
+    const provider = new HelixTwitchProvider("cid", "csec");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("id.twitch.tv/oauth2/token")) {
+          return new Response(
+            JSON.stringify({ access_token: "tok", expires_in: 3600 }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        const parsed = new URL(url);
+        const after = parsed.searchParams.get("after");
+        const page = after ? Number(after) : 0;
+        const rows = Array.from({ length: 100 }, (_, i) => {
+          const idx = page * 100 + i;
+          return {
+            id: `stream-${idx}`,
+            user_id: `u-${idx}`,
+            user_login: `player${idx}`,
+            user_name: `Player${idx}`,
+            title: "Ranked",
+            language: "en",
+            viewer_count: Math.max(0, 1200 - idx),
+            started_at: new Date().toISOString(),
+            thumbnail_url:
+              "https://static-cdn.jtvnw.net/previews-ttv/live_user_test-{width}x{height}.jpg",
+          };
+        });
+        return new Response(
+          JSON.stringify({
+            data: rows,
+            pagination: page < 11 ? { cursor: String(page + 1) } : {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      });
+
+    try {
+      const streams = await provider.getLiveValorantStreams({
+        language: "en",
+        maxStreams: 0,
+      });
+      expect(streams).toHaveLength(1200);
+      expect(streams[0].id).toBe("stream-0");
+      expect(streams[1199].id).toBe("stream-1199");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("reuses cross-sweep ETags via If-None-Match to skip unchanged thumbnails", async () => {
+    clearSweepEtagCache();
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const sharp = (await import("sharp")).default;
+    const blankJpeg = await sharp({
+      create: { width: 1280, height: 720, channels: 3, background: { r: 20, g: 24, b: 30 } },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const fakeTwitch = {
+      async getUsersByLogins() {
+        return new Map<string, TwitchUser>();
+      },
+      async getArchiveVods() {
+        return [];
+      },
+      async getLiveValorantStreams() {
+        return [
+          {
+            id: "s-etag",
+            userId: "u-etag",
+            userLogin: "etaguser",
+            userName: "EtagUser",
+            title: "Ranked",
+            language: "en",
+            viewerCount: 5,
+            startedAtIso: new Date().toISOString(),
+            thumbnailUrl:
+              "https://static-cdn.jtvnw.net/previews-ttv/live_user_etaguser-{width}x{height}.jpg",
+          },
+        ];
+      },
+    };
+
+    const seenInm: Array<string | null> = [];
+    let call = 0;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_input, init) => {
+        const h = new Headers(init?.headers);
+        seenInm.push(h.get("If-None-Match"));
+        call += 1;
+        if (call === 1) {
+          return new Response(new Uint8Array(blankJpeg), {
+            status: 200,
+            headers: { ETag: '"etag-v1"', "Content-Type": "image/jpeg" },
+          });
+        }
+        return new Response(null, { status: 304 });
+      });
+
+    try {
+      const first = await runLiveIndexerSweep({
+        language: "en",
+        maxStreams: 0,
+        concurrency: 2,
+        useEtagCache: true,
+        repo,
+        twitchProvider: fakeTwitch,
+      });
+      expect(first.sweep.thumbnailsAnalyzed).toBe(1);
+      expect(first.unchanged304).toBe(0);
+
+      const second = await runLiveIndexerSweep({
+        language: "en",
+        maxStreams: 0,
+        concurrency: 2,
+        useEtagCache: true,
+        repo,
+        twitchProvider: fakeTwitch,
+      });
+      expect(second.sweep.thumbnailsAnalyzed).toBe(0);
+      expect(second.unchanged304).toBe(1);
+      expect(seenInm).toEqual([null, '"etag-v1"']);
+    } finally {
+      fetchSpy.mockRestore();
+      clearSweepEtagCache();
+    }
+  });
+
+  it("exposes clean idle indexer daemon defaults and stop helper", () => {
+    const stopped = stopIndexerDaemon();
+    expect(stopped.running).toBe(false);
+    expect(stopped.phase).toBe("idle");
+    const status = getIndexerDaemonStatus();
+    expect(status.maxStreams).toBe(0);
+    expect(status.language).toBe("en");
+  });
+
+  it("filters indexed HUD snapshots by agents, split teams, window, and streamer dedupe", () => {
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const now = Date.now();
+
+    repo.insertHudSnapshots([
+      {
+        streamId: "s1",
+        twitchUserId: "u1",
+        twitchLogin: "streamer_one",
+        twitchDisplayName: "StreamerOne",
+        streamTitle: "Ranked",
+        language: "en",
+        viewerCount: 40,
+        capturedAtMs: now - 5 * 60_000,
+        inGame: true,
+        hudConfidence: 0.85,
+        leftAgents: ["Sage", "Clove", "Jett", "Reyna", "Fade"],
+        rightAgents: ["Chamber", "Fade", "Reyna", "Clove", "Neon"],
+        leftScore: 5,
+        rightScore: 4,
+        thumbnailUrl: "",
+      },
+      {
+        // Older duplicate snapshot for streamer_one (should be deduped out)
+        streamId: "s1",
+        twitchUserId: "u1",
+        twitchLogin: "streamer_one",
+        twitchDisplayName: "StreamerOne",
+        streamTitle: "Ranked",
+        language: "en",
+        viewerCount: 38,
+        capturedAtMs: now - 10 * 60_000,
+        inGame: true,
+        hudConfidence: 0.83,
+        leftAgents: ["Sage", "Clove", "Jett", "Reyna", "Fade"],
+        rightAgents: ["Chamber", "Fade", "Reyna", "Clove", "Neon"],
+        leftScore: 3,
+        rightScore: 2,
+        thumbnailUrl: "",
+      },
+      {
+        // Flipped orientation match for split teams
+        streamId: "s2",
+        twitchUserId: "u2",
+        twitchLogin: "streamer_two",
+        twitchDisplayName: "StreamerTwo",
+        streamTitle: "Ranked",
+        language: "en",
+        viewerCount: 20,
+        capturedAtMs: now - 120 * 60_000,
+        inGame: true,
+        hudConfidence: 0.82,
+        leftAgents: ["Chamber", "Fade", "Reyna", "Clove", "Neon"],
+        rightAgents: ["Sage", "Clove", "Jett", "Reyna", "Fade"],
+        leftScore: 7,
+        rightScore: 8,
+        thumbnailUrl: "",
+      },
+      {
+        streamId: "s3",
+        twitchUserId: "u3",
+        twitchLogin: "streamer_three",
+        twitchDisplayName: "StreamerThree",
+        streamTitle: "Ranked",
+        language: "en",
+        viewerCount: 15,
+        capturedAtMs: now - 3 * 60_000,
+        inGame: true,
+        hudConfidence: 0.81,
+        leftAgents: ["Omen", "Sova", "Breach", "Yoru", "Cypher"],
+        rightAgents: ["Viper", "Skye", "Gekko", "Iso", "Killjoy"],
+        leftScore: 1,
+        rightScore: 1,
+        thumbnailUrl: "",
+      },
+    ]);
+
+    // Any side - mode: all
+    const allMatch = repo.listFilteredHudSnapshots({
+      agents: ["Sage", "Neon"],
+      mode: "all",
+    });
+    expect(allMatch.totalMatches).toBe(2);
+    expect(allMatch.snapshots.map((s) => s.twitchLogin)).toEqual([
+      "streamer_one",
+      "streamer_two",
+    ]);
+    // Keeps newest snapshot for deduped streamer_one
+    expect(allMatch.snapshots[0].leftScore).toBe(5);
+
+    // Any side - mode: any
+    const anyMatch = repo.listFilteredHudSnapshots({
+      agents: ["Sage", "Breach"],
+      mode: "any",
+    });
+    expect(anyMatch.totalMatches).toBe(3);
+
+    // Split teams matches BOTH orientations including mirror Clove
+    const splitMatch = repo.listFilteredHudSnapshots({
+      teamA: ["Sage", "Clove"],
+      teamB: ["Chamber", "Clove", "Neon"],
+    });
+    expect(splitMatch.totalMatches).toBe(2);
+    expect(splitMatch.snapshots.map((s) => s.twitchLogin)).toEqual([
+      "streamer_one",
+      "streamer_two",
+    ]);
+
+    // Time window excludes 120m-old streamer_two
+    const recentOnly = repo.listFilteredHudSnapshots({
+      teamA: ["Sage", "Clove"],
+      teamB: ["Chamber", "Neon"],
+      windowMinutes: 30,
+    });
+    expect(recentOnly.totalMatches).toBe(1);
+    expect(recentOnly.snapshots[0].twitchLogin).toBe("streamer_one");
+
+    // Dedupe disabled returns both snapshots for streamer_one
+    const noDedupe = repo.listFilteredHudSnapshots({
+      agents: ["Sage"],
+      windowMinutes: 30,
+      dedupeByStreamer: false,
+    });
+    expect(noDedupe.totalMatches).toBe(2);
+  });
+
+  it("paginates all matching snapshots across pages 1..X with clamping", () => {
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const now = Date.now();
+
+    repo.insertHudSnapshots(
+      Array.from({ length: 35 }, (_, i) => ({
+        streamId: `ps-${i}`,
+        twitchUserId: `pu-${i}`,
+        twitchLogin: `pstreamer_${i}`,
+        twitchDisplayName: `PStreamer${i}`,
+        streamTitle: "Ranked",
+        language: "en",
+        viewerCount: 100 - i,
+        capturedAtMs: now - i * 1000,
+        inGame: true,
+        hudConfidence: 0.85,
+        leftAgents: ["Sage", "Clove", "Jett", "Reyna", "Fade"],
+        rightAgents: ["Chamber", "Omen", "Sova", "Breach", "Neon"],
+        leftScore: 5,
+        rightScore: 4,
+        thumbnailUrl: "",
+      }))
+    );
+
+    const p1 = repo.listFilteredHudSnapshots({ page: 1, pageSize: 15 });
+    const p2 = repo.listFilteredHudSnapshots({ page: 2, pageSize: 15 });
+    const p3 = repo.listFilteredHudSnapshots({ page: 3, pageSize: 15 });
+    const pOverflow = repo.listFilteredHudSnapshots({ page: 99, pageSize: 15 });
+
+    expect(p1.totalMatches).toBe(35);
+    expect(p1.totalPages).toBe(3);
+    expect(p1.page).toBe(1);
+    expect(p1.snapshots).toHaveLength(15);
+    expect(p1.snapshots[0].twitchLogin).toBe("pstreamer_0");
+
+    expect(p2.page).toBe(2);
+    expect(p2.snapshots).toHaveLength(15);
+    expect(p2.snapshots[0].twitchLogin).toBe("pstreamer_15");
+
+    expect(p3.page).toBe(3);
+    expect(p3.snapshots).toHaveLength(5);
+    expect(p3.snapshots[4].twitchLogin).toBe("pstreamer_34");
+
+    expect(pOverflow.page).toBe(3);
+    expect(pOverflow.snapshots).toHaveLength(5);
   });
 });

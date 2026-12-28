@@ -30,8 +30,10 @@ export async function POST(request: NextRequest) {
     typeof body.language === "string" ? body.language.trim().toLowerCase() : "en";
   const maxStreams =
     typeof body.maxStreams === "number" && Number.isFinite(body.maxStreams)
-      ? Math.max(1, Math.min(1000, Math.floor(body.maxStreams)))
-      : 100;
+      ? body.maxStreams <= 0
+        ? 0
+        : Math.max(1, Math.min(10_000, Math.floor(body.maxStreams)))
+      : 0;
 
   try {
     const repo = getRepository();
@@ -43,11 +45,18 @@ export async function POST(request: NextRequest) {
     const result = await runLiveIndexerSweep({
       language,
       maxStreams,
-      concurrency: 12,
+      concurrency: 16,
+      useEtagCache: true,
       repo,
       twitchProvider,
     });
-    return NextResponse.json(result);
+    return NextResponse.json({
+      sweep: result.sweep,
+      sampleInGameSnapshots: result.sampleInGameSnapshots,
+      partialInGameSkipped: result.partialInGameSkipped,
+      unchanged304: result.unchanged304,
+      incompleteCount: result.incompleteStreams.length,
+    });
   } catch (err) {
     if (err instanceof SweepAlreadyRunningError) {
       return NextResponse.json({ error: err.message }, { status: 409 });

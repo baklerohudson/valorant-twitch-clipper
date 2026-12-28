@@ -307,6 +307,7 @@ export interface DetectedHudSlot {
 
 export interface HudParseResult {
   inGame: boolean;
+  allAlive: boolean;
   hudConfidence: number;
   leftAgents: DetectedHudSlot[];
   rightAgents: DetectedHudSlot[];
@@ -350,12 +351,46 @@ export interface IndexerSweepSummary {
   error: string | null;
 }
 
+export interface IndexerDaemonEvent {
+  at: string;
+  kind: "sweep" | "repoll" | "info" | "error";
+  message: string;
+}
+
+export interface IndexerDaemonStatus {
+  running: boolean;
+  phase: "idle" | "sweeping" | "repolling" | "waiting";
+  language: string;
+  maxStreams: number; // 0 = all live streams
+  intervalSec: number;
+  repollSec: number;
+  concurrency: number;
+  startedAtIso: string | null;
+  lastSweepAtIso: string | null;
+  nextActionAtIso: string | null;
+  pendingPartialCount: number;
+  lastSweepFetched: number;
+  lastSweepFull5v5: number;
+  lastSweepSkippedPartial: number;
+  totalFull5v5Captured: number;
+  total304Saved: number;
+  lastError: string | null;
+  recentEvents: IndexerDaemonEvent[];
+}
+
 export interface IndexerStatusResponse {
   totalSnapshots: number;
   inGameSnapshots: number;
   uniqueStreamersIndexed: number;
   templateCount: number;
   isSweeping: boolean;
+  daemon?: IndexerDaemonStatus;
+  availableAgents?: string[];
+  filteredMatchCount?: number;
+  snapshotsPage?: number;
+  snapshotsPageSize?: number;
+  snapshotsTotalCount?: number;
+  snapshotsTotalPages?: number;
   recentSweeps: IndexerSweepSummary[];
   recentSnapshots: StreamHudSnapshot[];
 }

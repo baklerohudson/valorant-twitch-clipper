@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "indexer": "tsx src/scripts/indexer.ts"
+    "indexer": "tsx src/scripts/indexer.ts",
+    "app": "node scripts/launch-app.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",

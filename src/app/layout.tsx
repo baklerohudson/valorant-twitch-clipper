@@ -23,7 +23,10 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "VTC — Valorant Twitch Clipper",
   description:
-    "Match recent Valorant games against Twitch archive VODs and compute exact kill timestamps with Demo and Live API support.",
+    "Unified local Valorant Twitch live HUD indexer and post-match VOD clip scanner.",
+  icons: {
+    icon: "/icon.svg",
+  },
   other: {
     "darkreader-lock": "1",
   },
@@ -31,6 +34,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: "dark",
+  themeColor: "#0c0f15",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -40,7 +44,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${figtree.variable} ${barlowCondensed.variable} ${jetbrainsMono.variable} h-full antialiased dark`}
     >
-      <body className="min-h-full bg-[#0b1322] text-[#eef2f8] font-sans selection:bg-[#8c5bf5]/35 selection:text-white">
+      <body className="min-h-full bg-[#0c0f15] text-[#f1f3f8] font-sans selection:bg-[#9146ff]/35 selection:text-white">
         {children}
       </body>
     </html>

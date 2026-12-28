@@ -1,18 +1,18 @@
 @import "tailwindcss" source("../");
 
 :root {
-  --bg-canvas: #0b1322;
-  --bg-surface: #121c30;
-  --bg-surface-2: #17233a;
-  --bg-hover: #1c2b47;
-  --border-subtle: #22304a;
-  --border-strong: #2f4264;
-  --ink-primary: #eef2f8;
-  --ink-muted: #8c98af;
-  --violet: #8c5bf5;
-  --violet-600: #7645d6;
-  --violet-700: #5f30b3;
-  --focus-ring: #ffc83d;
+  --bg-canvas: #0c0f15;
+  --bg-surface: #131722;
+  --bg-surface-2: #191f2d;
+  --bg-well: #090b10;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --ink-primary: #f1f3f8;
+  --ink-muted: #8f98ab;
+  --accent-twitch: #9146ff;
+  --accent-win: #22c55e;
+  --accent-loss: #ff4655;
+  --focus-ring: #9146ff;
 }
 
 @theme inline {
@@ -38,21 +38,30 @@ body {
   outline-offset: 2px;
 }
 
-/* Subtle dark scrollbars */
+/* Minimal dark scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b1322;
+  background: var(--bg-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #22304a;
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #33486e;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

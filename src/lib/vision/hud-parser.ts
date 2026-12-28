@@ -266,9 +266,44 @@ function matchAgentPatch(
   slot: number,
   templates: AgentTemplate[]
 ): DetectedHudSlot {
-  const patch = extractPatchRgb(rawFrame, frameW, frameH, box, TEMPLATE_SIZE);
-  const std = patchStdDev(patch);
-  if (std < 22) {
+  const scoreBox = (
+    b: HudBox
+  ): {
+    best: { agent: string; score: number };
+    second: { score: number };
+    median: number;
+  } | null => {
+    const patch = extractPatchRgb(rawFrame, frameW, frameH, b, TEMPLATE_SIZE);
+    const std = patchStdDev(patch);
+    if (std < 22) return null;
+
+    const scores: Array<{ agent: string; score: number }> = [];
+    for (const t of templates) {
+      const simNormal = maskedNcc(
+        patch,
+        t.rgbNormal,
+        t.maskNormal,
+        t.opaqueCountNormal
+      );
+      const simFlipped = maskedNcc(
+        patch,
+        t.rgbFlipped,
+        t.maskFlipped,
+        t.opaqueCountFlipped
+      );
+      const score = Math.max(simNormal, simFlipped);
+      scores.push({ agent: t.displayName, score });
+    }
+
+    scores.sort((a, b) => b.score - a.score);
+    const best = scores[0];
+    const second = scores[1] ?? { score: 0 };
+    const median = scores[Math.floor(scores.length / 2)]?.score ?? 0;
+    return { best, second, median };
+  };
+
+  let result = scoreBox(box);
+  if (!result) {
     return {
       side,
       slot,
@@ -279,29 +314,23 @@ function matchAgentPatch(
     };
   }
 
-  const scores: Array<{ agent: string; score: number }> = [];
-  for (const t of templates) {
-    const simNormal = maskedNcc(
-      patch,
-      t.rgbNormal,
-      t.maskNormal,
-      t.opaqueCountNormal
-    );
-    const simFlipped = maskedNcc(
-      patch,
-      t.rgbFlipped,
-      t.maskFlipped,
-      t.opaqueCountFlipped
-    );
-    const score = Math.max(simNormal, simFlipped);
-    scores.push({ agent: t.displayName, score });
+  // Micro-align borderline matches across 4 one-pixel neighbors
+  if (result.best.score >= 0.4 && result.best.score < 0.78) {
+    const shifts: Array<[number, number]> = [
+      [-1, 0],
+      [1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dx, dy] of shifts) {
+      const cand = scoreBox({ x: box.x + dx, y: box.y + dy, w: box.w, h: box.h });
+      if (cand && cand.best.score > result.best.score) {
+        result = cand;
+      }
+    }
   }
 
-  scores.sort((a, b) => b.score - a.score);
-  const best = scores[0];
-  const second = scores[1] ?? { score: 0 };
-  const median = scores[Math.floor(scores.length / 2)]?.score ?? 0;
-
+  const { best, second, median } = result;
   const present = best.score >= 0.60 && best.score - median >= 0.22;
   return {
     side,
@@ -326,7 +355,7 @@ function applyCenterPackingFilter(
       seenEmpty = true;
       continue;
     }
-    if (seenEmpty && s.score < 0.78) {
+    if (seenEmpty && s.score < 0.68) {
       s.present = false;
       s.agent = null;
     }
@@ -615,6 +644,25 @@ export async function parseValorantHud(
     reason = `Not in-game HUD (${leftDetected.length}v${rightDetected.length} agents, avg ${(meanScore * 100).toFixed(0)}%, barSep ${barColorSeparation.toFixed(1)}, timer ${timerContrast.toFixed(2)})`;
   }
 
+  const uniqueLeft = new Set(
+    leftDetected.map((s) => (s.agent ?? "").toLowerCase())
+  );
+  const uniqueRight = new Set(
+    rightDetected.map((s) => (s.agent ?? "").toLowerCase())
+  );
+  const allAlive =
+    inGame &&
+    leftDetected.length === 5 &&
+    rightDetected.length === 5 &&
+    uniqueLeft.size === 5 &&
+    uniqueRight.size === 5;
+
+  if (allAlive) {
+    reason += " [5v5 all alive]";
+  } else if (inGame) {
+    reason += ` [partial ${leftDetected.length}v${rightDetected.length} — agents dead]`;
+  }
+
   const leftScore = inGame
     ? readSingleScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX)
     : null;
@@ -635,6 +683,7 @@ export async function parseValorantHud(
 
   return {
     inGame,
+    allAlive,
     hudConfidence,
     leftAgents,
     rightAgents,

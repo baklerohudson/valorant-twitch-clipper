@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowUpRight, History } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { formatRelativeDate } from "@/lib/formatters";
 import type { ScanRunSummaryRow } from "@/lib/types";
 
@@ -29,21 +29,19 @@ export function ScanHistoryPanel({ onLoadScan }: ScanHistoryPanelProps) {
   }, []);
 
   return (
-    <div className="rounded-2xl border border-[#22304a] bg-[#121c30] p-5">
+    <div className="rounded-xl border border-white/[0.08] bg-[#131722] p-5">
       <div className="mb-4">
-        <h2 className="flex items-center gap-2 font-display text-2xl font-bold text-white">
-          <History className="h-5 w-5 text-[#8c5bf5]" />
-          Saved Scan History
+        <h2 className="font-display text-2xl font-bold text-white">
+          Saved scan history
         </h2>
-        <p className="text-xs text-[#8c98af]">
-          Every match scan is persisted to SQLite so you can reopen past results
-          instantly without burning API quota.
+        <p className="text-xs text-[#8f98ab]">
+          Reopen previous scans instantly from SQLite without using API quota.
         </p>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-[#22304a]">
+      <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
         <table className="w-full text-left text-xs">
-          <thead className="bg-[#0b1322]/80 text-[11px] uppercase tracking-wider text-[#6d7c98]">
+          <thead className="bg-[#090b10] text-[11px] font-medium text-[#8f98ab]">
             <tr>
               <th className="px-4 py-2.5">Riot ID</th>
               <th className="px-3 py-2.5">Region</th>
@@ -56,12 +54,12 @@ export function ScanHistoryPanel({ onLoadScan }: ScanHistoryPanelProps) {
               <th className="px-4 py-2.5 text-right">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#22304a]/70">
+          <tbody className="divide-y divide-white/[0.06]">
             {loading ? (
               <tr>
                 <td
                   colSpan={9}
-                  className="px-4 py-8 text-center text-[#8c98af]"
+                  className="px-4 py-8 text-center text-[#8f98ab]"
                 >
                   Loading scan history…
                 </td>
@@ -70,27 +68,27 @@ export function ScanHistoryPanel({ onLoadScan }: ScanHistoryPanelProps) {
               <tr>
                 <td
                   colSpan={9}
-                  className="px-4 py-8 text-center text-[#8c98af]"
+                  className="px-4 py-8 text-center text-[#8f98ab]"
                 >
-                  No saved scans yet. Run a scan in the Match Scanner tab.
+                  No saved scans yet. Run a scan in Matches to save results here.
                 </td>
               </tr>
             ) : (
               scans.map((s) => (
-                <tr key={s.id} className="hover:bg-[#17233a]/40">
+                <tr key={s.id} className="hover:bg-white/[0.03]">
                   <td className="px-4 py-2.5 font-semibold text-white">
                     {s.riotName}
-                    <span className="text-[#6d7c98]">#{s.riotTag}</span>
+                    <span className="text-[#6b758a]">#{s.riotTag}</span>
                   </td>
-                  <td className="px-3 py-2.5 uppercase text-[#8c98af]">
+                  <td className="px-3 py-2.5 uppercase text-[#8f98ab]">
                     {s.region}
                   </td>
                   <td className="px-3 py-2.5">
                     <span
-                      className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-medium uppercase ${
                         s.effectiveMode === "live"
-                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                          : "border-[#8c5bf5]/40 bg-[#8c5bf5]/15 text-[#d4c4ff]"
+                          ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-200"
+                          : "border-[#9146ff]/35 bg-[#9146ff]/15 text-[#dec9ff]"
                       }`}
                     >
                       {s.effectiveMode}
@@ -102,22 +100,22 @@ export function ScanHistoryPanel({ onLoadScan }: ScanHistoryPanelProps) {
                   <td className="px-3 py-2.5 tnum text-emerald-300">
                     {s.streamersFound}
                   </td>
-                  <td className="px-3 py-2.5 tnum text-[#ccb7ff]">
+                  <td className="px-3 py-2.5 tnum text-[#d5b8ff]">
                     {s.clipsFound}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-[#8c98af] tnum">
+                  <td className="px-3 py-2.5 font-mono text-[11px] text-[#8f98ab] tnum">
                     {s.durationMs}ms
                   </td>
-                  <td className="px-3 py-2.5 text-[#8c98af]">
+                  <td className="px-3 py-2.5 text-[#8f98ab]">
                     {formatRelativeDate(s.createdAt)}
                   </td>
                   <td className="px-4 py-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => onLoadScan(s.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#2f4264] bg-[#0b1322] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:border-[#8c5bf5]/60 hover:bg-[#8c5bf5]/20"
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#090b10] px-2.5 py-1 text-[11px] font-medium text-white transition hover:border-[#9146ff]/60 hover:bg-[#9146ff]/15"
                     >
-                      Load Results
+                      Open
                       <ArrowUpRight className="h-3 w-3" />
                     </button>
                   </td>
