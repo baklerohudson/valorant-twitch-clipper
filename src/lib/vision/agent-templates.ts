@@ -7,9 +7,11 @@ export interface AgentTemplate {
   uuid: string;
   displayName: string;
   rgbNormal: Float32Array;
+  gradNormal: Float32Array;
   maskNormal: Uint8Array;
   opaqueCountNormal: number;
   rgbFlipped: Float32Array;
+  gradFlipped: Float32Array;
   maskFlipped: Uint8Array;
   opaqueCountFlipped: number;
 }
@@ -91,9 +93,11 @@ async function compileIconBuffer(
   size: number
 ): Promise<{
   rgbNormal: Float32Array;
+  gradNormal: Float32Array;
   maskNormal: Uint8Array;
   opaqueCountNormal: number;
   rgbFlipped: Float32Array;
+  gradFlipped: Float32Array;
   maskFlipped: Uint8Array;
   opaqueCountFlipped: number;
 }> {
@@ -106,21 +110,29 @@ async function compileIconBuffer(
 
     const pixelCount = size * size;
     const mask = new Uint8Array(pixelCount);
+    const rgbBytes = new Uint8Array(pixelCount * 3);
     let sum = 0;
     let opaqueCount = 0;
 
     for (let i = 0; i < pixelCount; i++) {
-      const a = raw[i * 4 + 3];
+      const ri = i * 4;
+      const vi = i * 3;
+      rgbBytes[vi] = raw[ri];
+      rgbBytes[vi + 1] = raw[ri + 1];
+      rgbBytes[vi + 2] = raw[ri + 2];
+
+      const a = raw[ri + 3];
       if (a > 128) {
         mask[i] = 1;
-        sum += raw[i * 4] + raw[i * 4 + 1] + raw[i * 4 + 2];
+        sum += raw[ri] + raw[ri + 1] + raw[ri + 2];
         opaqueCount += 1;
       }
     }
 
     const vec = new Float32Array(pixelCount * 3);
+    const gradVec = new Float32Array(pixelCount);
     if (opaqueCount === 0) {
-      return { rgb: vec, mask, opaqueCount: 0 };
+      return { rgb: vec, grad: gradVec, mask, opaqueCount: 0 };
     }
 
     const mean = sum / (opaqueCount * 3);
@@ -144,7 +156,27 @@ async function compileIconBuffer(
       for (let i = 0; i < vec.length; i++) vec[i] *= inv;
     }
 
-    return { rgb: vec, mask, opaqueCount };
+    // Alpha-masked Sobel gradient magnitude (color-invariant reinforcement)
+    const rawGrad = computeGradientMagnitude(rgbBytes, size);
+    let gSum = 0;
+    for (let i = 0; i < pixelCount; i++) {
+      if (mask[i] === 1) gSum += rawGrad[i];
+    }
+    const gMean = gSum / opaqueCount;
+    let gSq = 0;
+    for (let i = 0; i < pixelCount; i++) {
+      if (mask[i] === 0) continue;
+      const d = rawGrad[i] - gMean;
+      gradVec[i] = d;
+      gSq += d * d;
+    }
+    const gNorm = Math.sqrt(gSq);
+    if (gNorm > 1e-6) {
+      const gInv = 1 / gNorm;
+      for (let i = 0; i < pixelCount; i++) gradVec[i] *= gInv;
+    }
+
+    return { rgb: vec, grad: gradVec, mask, opaqueCount };
   };
 
   const normal = await buildOne(false);
@@ -152,9 +184,11 @@ async function compileIconBuffer(
 
   return {
     rgbNormal: normal.rgb,
+    gradNormal: normal.grad,
     maskNormal: normal.mask,
     opaqueCountNormal: normal.opaqueCount,
     rgbFlipped: flipped.rgb,
+    gradFlipped: flipped.grad,
     maskFlipped: flipped.mask,
     opaqueCountFlipped: flipped.opaqueCount,
   };

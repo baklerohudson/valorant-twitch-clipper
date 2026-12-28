@@ -13,7 +13,13 @@ import {
   getIndexerDaemonStatus,
   stopIndexerDaemon,
 } from "@/lib/vision/daemon";
-import { RIGHT_AGENT_SLOTS } from "@/lib/vision/hud-layout";
+import {
+  ALLY_SCORE_BOX,
+  HUD_HEIGHT,
+  HUD_WIDTH,
+  RIGHT_AGENT_SLOTS,
+} from "@/lib/vision/hud-layout";
+import { readScoreBox } from "@/lib/vision/hud-parser";
 import {
   clearSweepEtagCache,
   repollIncompleteStreamsForAllAlive,
@@ -1089,5 +1095,161 @@ describe("HUD alignment and ETag re-polling", () => {
 
     expect(pOverflow.page).toBe(3);
     expect(pOverflow.snapshots).toHaveLength(5);
+  });
+
+  it("reads synthetic Valorant-proportioned score digits accurately and rejects blown-out white skies", () => {
+    const glyphs: Record<string, string[]> = {
+      "0": [
+        "00111100",
+        "01111110",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "01111110",
+        "00111100",
+      ],
+      "1": [
+        "0011",
+        "1111",
+        "1111",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+        "0011",
+      ],
+      "3": [
+        "00111100",
+        "01111110",
+        "11000011",
+        "00000011",
+        "00000011",
+        "00011110",
+        "00111110",
+        "00000111",
+        "00000011",
+        "00000011",
+        "00000011",
+        "11000011",
+        "01111110",
+        "00111100",
+      ],
+      "4": [
+        "00001100",
+        "00001100",
+        "00011000",
+        "00011000",
+        "00110000",
+        "00110110",
+        "01100110",
+        "01100110",
+        "11000110",
+        "11111111",
+        "11111111",
+        "00000110",
+        "00000110",
+        "00000110",
+      ],
+      "6": [
+        "00001100",
+        "00011000",
+        "00110000",
+        "00110000",
+        "01100000",
+        "01111100",
+        "11111110",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "01111110",
+        "00111100",
+      ],
+      "7": [
+        "11111111",
+        "11111111",
+        "11000011",
+        "11000110",
+        "00000110",
+        "00001100",
+        "00001100",
+        "00011000",
+        "00011000",
+        "00110000",
+        "00110000",
+        "01100000",
+        "01100000",
+        "01100000",
+      ],
+      "8": [
+        "00111100",
+        "01111110",
+        "11000011",
+        "11000011",
+        "11000011",
+        "01111110",
+        "01111110",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "11000011",
+        "01111110",
+        "00111100",
+      ],
+    };
+
+    const renderScore = (text: string, bg: [number, number, number]) => {
+      const frame = new Uint8Array(HUD_WIDTH * HUD_HEIGHT * 3);
+      for (let i = 0; i < HUD_WIDTH * HUD_HEIGHT; i++) {
+        frame[i * 3] = bg[0];
+        frame[i * 3 + 1] = bg[1];
+        frame[i * 3 + 2] = bg[2];
+      }
+      const chars = text.split("");
+      const totalW =
+        chars.reduce((s, ch) => s + glyphs[ch][0].length, 0) +
+        (chars.length - 1) * 2;
+      let cursorX = ALLY_SCORE_BOX.x + Math.floor((ALLY_SCORE_BOX.w - totalW) / 2);
+      const startY = ALLY_SCORE_BOX.y + 3;
+      for (const ch of chars) {
+        const g = glyphs[ch];
+        for (let y = 0; y < g.length; y++) {
+          for (let x = 0; x < g[y].length; x++) {
+            if (g[y][x] === "1") {
+              const p = ((startY + y) * HUD_WIDTH + (cursorX + x)) * 3;
+              frame[p] = 248;
+              frame[p + 1] = 248;
+              frame[p + 2] = 248;
+            }
+          }
+        }
+        cursorX += g[0].length + 2;
+      }
+      return frame;
+    };
+
+    for (const num of [0, 1, 3, 4, 6, 7, 8, 10, 11, 13]) {
+      const frame = renderScore(String(num), [110, 128, 134]);
+      expect(readScoreBox(frame, HUD_WIDTH, ALLY_SCORE_BOX)).toBe(num);
+    }
+
+    // Blown-out bright white sky must return null instead of hallucinating a score
+    const whiteSky = renderScore("8", [235, 235, 235]);
+    expect(readScoreBox(whiteSky, HUD_WIDTH, ALLY_SCORE_BOX)).toBeNull();
   });
 });

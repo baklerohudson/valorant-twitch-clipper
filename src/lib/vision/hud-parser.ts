@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import type { DetectedHudSlot, HudParseResult } from "@/lib/types";
 import {
+  computeGradientMagnitude,
   normalizeVector,
   type AgentTemplate,
   type AgentTemplateSet,
@@ -19,146 +20,176 @@ import {
   type HudBox,
 } from "./hud-layout";
 
-// Calibrated 7x11 bitmap digits matching Valorant's tall DIN/Tungsten HUD font
-const DIGIT_PATTERNS_7X11: Record<string, string[]> = {
+// Calibrated tight-bounding-box 8x14 bitmap digits matching Valorant's DIN/Tungsten HUD font
+const DIGIT_PATTERNS_8X14: Record<string, string[]> = {
   "0": [
-    "0011100",
-    "0110110",
-    "1100011",
-    "1100011",
-    "1100011",
-    "1100011",
-    "1100011",
-    "1100011",
-    "1100011",
-    "0110110",
-    "0011100",
+    "00111100",
+    "01111110",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "01111110",
+    "00111100",
   ],
   "1": [
-    "0001100",
-    "0011100",
-    "0111100",
-    "0001100",
-    "0001100",
-    "0001100",
-    "0001100",
-    "0001100",
-    "0001100",
-    "0001100",
-    "0111110",
+    "00001111",
+    "00111111",
+    "11111111",
+    "11100111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
+    "00000111",
   ],
   "2": [
-    "0111110",
-    "1100011",
-    "1100011",
-    "0000011",
-    "0000110",
-    "0001100",
-    "0011000",
-    "0110000",
-    "1100000",
-    "1111111",
-    "1111111",
+    "01111100",
+    "11111110",
+    "11000111",
+    "00000011",
+    "00000011",
+    "00000111",
+    "00001110",
+    "00011100",
+    "00111000",
+    "01110000",
+    "11100000",
+    "11000000",
+    "11111111",
+    "11111111",
   ],
   "3": [
-    "0111110",
-    "1100011",
-    "0000011",
-    "0000011",
-    "0011110",
-    "0011110",
-    "0000011",
-    "0000011",
-    "0000011",
-    "1100011",
-    "0111110",
+    "00111100",
+    "01111110",
+    "11000011",
+    "00000011",
+    "00000011",
+    "00011110",
+    "00111110",
+    "00000111",
+    "00000011",
+    "00000011",
+    "00000011",
+    "11000011",
+    "01111110",
+    "00111100",
   ],
   "4": [
-    "0000110",
-    "0001110",
-    "0011110",
-    "0110110",
-    "1100110",
-    "1100110",
-    "1111111",
-    "1111111",
-    "0000110",
-    "0000110",
-    "0000110",
+    "00001100",
+    "00001100",
+    "00011000",
+    "00011000",
+    "00110000",
+    "00110110",
+    "01100110",
+    "01100110",
+    "11000110",
+    "11111111",
+    "11111111",
+    "00000110",
+    "00000110",
+    "00000110",
   ],
   "5": [
-    "1111111",
-    "1111111",
-    "1100000",
-    "1100000",
-    "1111110",
-    "1100011",
-    "0000011",
-    "0000011",
-    "1100011",
-    "1100011",
-    "0111110",
+    "11111111",
+    "11111111",
+    "11000000",
+    "11000000",
+    "11000000",
+    "11111100",
+    "11111110",
+    "00000011",
+    "00000011",
+    "00000011",
+    "00000011",
+    "11000011",
+    "01111110",
+    "00111100",
   ],
   "6": [
-    "0001110",
-    "0011100",
-    "0111000",
-    "0110000",
-    "1111110",
-    "1110111",
-    "1100011",
-    "1100011",
-    "1100011",
-    "0111110",
-    "0011100",
+    "00001100",
+    "00011000",
+    "00110000",
+    "00110000",
+    "01100000",
+    "01111100",
+    "11111110",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "01111110",
+    "00111100",
   ],
   "7": [
-    "1111111",
-    "1111111",
-    "0000011",
-    "0000110",
-    "0000110",
-    "0001100",
-    "0001100",
-    "0011000",
-    "0011000",
-    "0011000",
-    "0011000",
+    "11111111",
+    "11111111",
+    "11000011",
+    "11000110",
+    "00000110",
+    "00001100",
+    "00001100",
+    "00011000",
+    "00011000",
+    "00110000",
+    "00110000",
+    "01100000",
+    "01100000",
+    "01100000",
   ],
   "8": [
-    "0011100",
-    "0110110",
-    "1100011",
-    "1100011",
-    "0111110",
-    "0111110",
-    "1100011",
-    "1100011",
-    "1100011",
-    "0110110",
-    "0011100",
+    "00111100",
+    "01111110",
+    "11000011",
+    "11000011",
+    "11000011",
+    "01111110",
+    "01111110",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "01111110",
+    "00111100",
   ],
   "9": [
-    "0011100",
-    "0111110",
-    "1100011",
-    "1100011",
-    "1100011",
-    "0111111",
-    "0000110",
-    "0001100",
-    "0011000",
-    "0110000",
-    "0110000",
+    "00111100",
+    "01111110",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "11000011",
+    "01111111",
+    "00111110",
+    "00000110",
+    "00001100",
+    "00001100",
+    "00011000",
+    "00110000",
   ],
 };
 
 const DIGIT_TEMPLATES: Array<{ digit: number; vec: Float32Array }> =
-  Object.entries(DIGIT_PATTERNS_7X11).map(([d, rows]) => {
-    const raw = new Float32Array(11 * 7);
-    for (let y = 0; y < 11; y++) {
-      for (let x = 0; x < 7; x++) {
-        raw[y * 7 + x] = rows[y][x] === "1" ? 1 : 0;
+  Object.entries(DIGIT_PATTERNS_8X14).map(([d, rows]) => {
+    const raw = new Float32Array(14 * 8);
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < 8; x++) {
+        raw[y * 8 + x] = rows[y][x] === "1" ? 1 : 0;
       }
     }
     return { digit: Number(d), vec: normalizeVector(raw) };
@@ -257,6 +288,31 @@ function maskedNcc(
   return sq > 1e-6 ? sDot / Math.sqrt(sq) : 0;
 }
 
+function maskedScalarNcc(
+  patchGrad: Float32Array,
+  tmplGrad: Float32Array,
+  mask: Uint8Array,
+  opaqueCount: number
+): number {
+  if (opaqueCount === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] === 0) continue;
+    sum += patchGrad[i];
+  }
+  const mean = sum / opaqueCount;
+
+  let sq = 0;
+  let sDot = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] === 0) continue;
+    const d = patchGrad[i] - mean;
+    sq += d * d;
+    sDot += d * tmplGrad[i];
+  }
+  return sq > 1e-6 ? sDot / Math.sqrt(sq) : 0;
+}
+
 function matchAgentPatch(
   rawFrame: Uint8Array,
   frameW: number,
@@ -277,20 +333,37 @@ function matchAgentPatch(
     const std = patchStdDev(patch);
     if (std < 22) return null;
 
+    const patchGrad = computeGradientMagnitude(patch, TEMPLATE_SIZE);
     const scores: Array<{ agent: string; score: number }> = [];
     for (const t of templates) {
-      const simNormal = maskedNcc(
+      const rgbNormal = maskedNcc(
         patch,
         t.rgbNormal,
         t.maskNormal,
         t.opaqueCountNormal
       );
-      const simFlipped = maskedNcc(
+      const gradNormal = maskedScalarNcc(
+        patchGrad,
+        t.gradNormal,
+        t.maskNormal,
+        t.opaqueCountNormal
+      );
+      const simNormal = 0.84 * rgbNormal + 0.16 * gradNormal;
+
+      const rgbFlipped = maskedNcc(
         patch,
         t.rgbFlipped,
         t.maskFlipped,
         t.opaqueCountFlipped
       );
+      const gradFlipped = maskedScalarNcc(
+        patchGrad,
+        t.gradFlipped,
+        t.maskFlipped,
+        t.opaqueCountFlipped
+      );
+      const simFlipped = 0.84 * rgbFlipped + 0.16 * gradFlipped;
+
       const score = Math.max(simNormal, simFlipped);
       scores.push({ agent: t.displayName, score });
     }
@@ -314,13 +387,14 @@ function matchAgentPatch(
     };
   }
 
-  // Micro-align borderline matches across 4 one-pixel neighbors
+  // Micro-align borderline matches across 1-2px neighbor shifts
   if (result.best.score >= 0.4 && result.best.score < 0.78) {
     const shifts: Array<[number, number]> = [
       [-1, 0],
       [1, 0],
       [0, 1],
       [0, -1],
+      [0, 2],
     ];
     for (const [dx, dy] of shifts) {
       const cand = scoreBox({ x: box.x + dx, y: box.y + dy, w: box.w, h: box.h });
@@ -331,7 +405,10 @@ function matchAgentPatch(
   }
 
   const { best, second, median } = result;
-  const present = best.score >= 0.60 && best.score - median >= 0.22;
+  const present =
+    best.score >= 0.6 &&
+    best.score - median >= 0.23 &&
+    best.score - second.score >= 0.06;
   return {
     side,
     slot,
@@ -340,6 +417,28 @@ function matchAgentPatch(
     secondBestScore: Number(second.score.toFixed(3)),
     present,
   };
+}
+
+function suppressSameTeamDuplicates(slots: DetectedHudSlot[]): DetectedHudSlot[] {
+  const bestByAgent = new Map<string, DetectedHudSlot>();
+  for (const s of slots) {
+    if (!s.present || !s.agent) continue;
+    const key = s.agent.toLowerCase();
+    const prev = bestByAgent.get(key);
+    if (!prev) {
+      bestByAgent.set(key, s);
+      continue;
+    }
+    if (s.score > prev.score) {
+      prev.present = false;
+      prev.agent = null;
+      bestByAgent.set(key, s);
+    } else {
+      s.present = false;
+      s.agent = null;
+    }
+  }
+  return slots;
 }
 
 function applyCenterPackingFilter(
@@ -428,18 +527,18 @@ function sampleTimerContrast(
   return Math.min(1, whiteFrac + std / 220);
 }
 
-function readSingleScoreBox(
+export function readScoreBox(
   rawFrame: Uint8Array,
   frameW: number,
   box: HudBox
 ): number | null {
-  // Estimate local HUD bar background luminance from rows just above & below the digit band
+  // Estimate local HUD bar background luminance from 2 rows above & 2 rows below
   const bgs: number[] = [];
   const sampleRows = [
-    box.y - 3,
     box.y - 2,
+    box.y - 1,
+    box.y + box.h,
     box.y + box.h + 1,
-    box.y + box.h + 2,
   ];
   for (const sy of sampleRows) {
     if (sy < 0 || sy >= HUD_HEIGHT) continue;
@@ -454,10 +553,15 @@ function readSingleScoreBox(
   }
   bgs.sort((a, b) => a - b);
   const bgMed = bgs.length > 0 ? bgs[Math.floor(bgs.length / 2)] : 100;
-  const thr = Math.max(165, bgMed + 35);
 
-  const mask = new Uint8Array(box.w * box.h);
-  let brightCount = 0;
+  // Reject blown-out backgrounds (flashbangs / white skies) where digits lose contrast
+  if (bgMed > 218) return null;
+
+  // Build continuous soft foreground map (anti-aliasing preserved)
+  const fg = new Float32Array(box.w * box.h);
+  const lumArr = new Float32Array(box.w * box.h);
+  const satArr = new Float32Array(box.w * box.h);
+  const denom = Math.max(35, 248 - bgMed);
 
   for (let y = 0; y < box.h; y++) {
     for (let x = 0; x < box.w; x++) {
@@ -467,110 +571,182 @@ function readSingleScoreBox(
       const b = rawFrame[idx + 2];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const sat = Math.max(r, g, b) - Math.min(r, g, b);
-      if ((lum > thr && sat < 90) || (lum > 225 && sat < 55)) {
-        mask[y * box.w + x] = 1;
+      const chromaPenalty = Math.max(0, 1 - Math.max(0, sat - 35) / 75);
+      const p = y * box.w + x;
+      lumArr[p] = lum;
+      satArr[p] = sat;
+      fg[p] = Math.max(0, Math.min(1, (lum - bgMed) / denom)) * chromaPenalty;
+    }
+  }
+
+  const attemptRead = (thrDelta: number): number | null => {
+    const thr = Math.max(148, Math.min(244, bgMed + thrDelta));
+    const mask = new Uint8Array(box.w * box.h);
+    let brightCount = 0;
+
+    for (let p = 0; p < mask.length; p++) {
+      if (lumArr[p] > thr && satArr[p] < 85) {
+        mask[p] = 1;
         brightCount += 1;
       }
     }
-  }
 
-  if (brightCount < 12 || brightCount > box.w * box.h * 0.52) return null;
+    if (brightCount < 12 || brightCount > box.w * box.h * 0.52) return null;
 
-  // 4-connected component extraction to isolate score digits from pillars/noise/sky
-  const visited = new Uint8Array(box.w * box.h);
-  const comps: Array<{
-    x0: number;
-    y0: number;
-    x1: number;
-    y1: number;
-    pts: Array<[number, number]>;
-  }> = [];
+    // 8-connected components keep thin diagonal strokes (6, 4, 2, 7, 9) intact
+    const visited = new Uint8Array(box.w * box.h);
+    const comps: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
 
-  for (let y = 0; y < box.h; y++) {
-    for (let x = 0; x < box.w; x++) {
-      const startIdx = y * box.w + x;
-      if (mask[startIdx] === 0 || visited[startIdx] === 1) continue;
+    for (let y = 0; y < box.h; y++) {
+      for (let x = 0; x < box.w; x++) {
+        const startIdx = y * box.w + x;
+        if (mask[startIdx] === 0 || visited[startIdx] === 1) continue;
 
-      const queue: Array<[number, number]> = [[x, y]];
-      visited[startIdx] = 1;
-      const pts: Array<[number, number]> = [];
-      let bx0 = x;
-      let bx1 = x;
-      let by0 = y;
-      let by1 = y;
+        const queue: Array<[number, number]> = [[x, y]];
+        visited[startIdx] = 1;
+        let count = 0;
+        let bx0 = x;
+        let bx1 = x;
+        let by0 = y;
+        let by1 = y;
 
-      while (queue.length > 0) {
-        const [cx, cy] = queue.pop()!;
-        pts.push([cx, cy]);
-        if (cx < bx0) bx0 = cx;
-        if (cx > bx1) bx1 = cx;
-        if (cy < by0) by0 = cy;
-        if (cy > by1) by1 = cy;
+        while (queue.length > 0) {
+          const [cx, cy] = queue.pop()!;
+          count += 1;
+          if (cx < bx0) bx0 = cx;
+          if (cx > bx1) bx1 = cx;
+          if (cy < by0) by0 = cy;
+          if (cy > by1) by1 = cy;
 
-        const neighbors: Array<[number, number]> = [
-          [cx + 1, cy],
-          [cx - 1, cy],
-          [cx, cy + 1],
-          [cx, cy - 1],
-        ];
-        for (const [nx, ny] of neighbors) {
-          if (nx < 0 || nx >= box.w || ny < 0 || ny >= box.h) continue;
-          const nIdx = ny * box.w + nx;
-          if (mask[nIdx] === 1 && visited[nIdx] === 0) {
-            visited[nIdx] = 1;
-            queue.push([nx, ny]);
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (nx < 0 || nx >= box.w || ny < 0 || ny >= box.h) continue;
+              const nIdx = ny * box.w + nx;
+              if (mask[nIdx] === 1 && visited[nIdx] === 0) {
+                visited[nIdx] = 1;
+                queue.push([nx, ny]);
+              }
+            }
           }
+        }
+
+        const bw = bx1 - bx0 + 1;
+        const bh = by1 - by0 + 1;
+        if (bh < 10 || bh > 16 || bw < 2 || bw > 22 || count < 12) continue;
+        if (by0 === 0 && by1 === box.h - 1 && bw > 11) continue;
+
+        // Split touching double-digit components at vertical valley
+        if (bw >= 13) {
+          let bestSplit = Math.floor((bx0 + bx1) / 2);
+          let minCol = Infinity;
+          for (let sx = bx0 + 4; sx <= bx1 - 4; sx++) {
+            let colSum = 0;
+            for (let sy = by0; sy <= by1; sy++) {
+              colSum += fg[sy * box.w + sx];
+            }
+            if (colSum < minCol) {
+              minCol = colSum;
+              bestSplit = sx;
+            }
+          }
+          comps.push({ x0: bx0, y0: by0, x1: bestSplit - 1, y1: by1 });
+          comps.push({ x0: bestSplit + 1, y0: by0, x1: bx1, y1: by1 });
+        } else {
+          comps.push({ x0: bx0, y0: by0, x1: bx1, y1: by1 });
+        }
+      }
+    }
+
+    comps.sort((a, b) => a.x0 - b.x0);
+    if (comps.length === 0 || comps.length > 2) return null;
+
+    let value = 0;
+    for (const comp of comps) {
+      const bw = comp.x1 - comp.x0 + 1;
+      const bh = comp.y1 - comp.y0 + 1;
+      if (bw < 2) return null;
+
+      // Bilinearly resample continuous grayscale foreground into 8x14
+      const vecRaw = new Float32Array(14 * 8);
+      for (let ty = 0; ty < 14; ty++) {
+        const sy = comp.y0 + ((ty + 0.5) * bh) / 14 - 0.5;
+        const y0 = Math.max(comp.y0, Math.min(comp.y1, Math.floor(sy)));
+        const y1 = Math.max(comp.y0, Math.min(comp.y1, y0 + 1));
+        const wy = Math.max(0, Math.min(1, sy - y0));
+        for (let tx = 0; tx < 8; tx++) {
+          const sx = comp.x0 + ((tx + 0.5) * bw) / 8 - 0.5;
+          const x0 = Math.max(comp.x0, Math.min(comp.x1, Math.floor(sx)));
+          const x1 = Math.max(comp.x0, Math.min(comp.x1, x0 + 1));
+          const wx = Math.max(0, Math.min(1, sx - x0));
+          const top =
+            fg[y0 * box.w + x0] * (1 - wx) + fg[y0 * box.w + x1] * wx;
+          const bot =
+            fg[y1 * box.w + x0] * (1 - wx) + fg[y1 * box.w + x1] * wx;
+          vecRaw[ty * 8 + tx] = top * (1 - wy) + bot * wy;
         }
       }
 
-      const bw = bx1 - bx0 + 1;
-      const bh = by1 - by0 + 1;
-      if (bh < 10 || bh > 16 || bw < 2 || bw > 14 || pts.length < 12) continue;
-      if (by0 === 0 && by1 === box.h - 1 && bw > 10) continue;
+      const norm = normalizeVector(vecRaw);
+      const ranked = DIGIT_TEMPLATES.map((t) => ({
+        digit: t.digit,
+        score: dot(norm, t.vec),
+      })).sort((a, b) => b.score - a.score);
 
-      comps.push({ x0: bx0, y0: by0, x1: bx1, y1: by1, pts });
-    }
-  }
+      let best = ranked[0];
+      let second = ranked[1];
 
-  comps.sort((a, b) => a.x0 - b.x0);
-  if (comps.length === 0 || comps.length > 2) return null;
-
-  let value = 0;
-  for (const comp of comps) {
-    const bw = comp.x1 - comp.x0 + 1;
-    const bh = comp.y1 - comp.y0 + 1;
-
-    // Narrow tall stroke => '1'
-    if (bw <= 4 && bh >= 11) {
-      value = value * 10 + 1;
-      continue;
-    }
-
-    const ptSet = new Set(comp.pts.map(([px, py]) => py * box.w + px));
-    const vecRaw = new Float32Array(11 * 7);
-    for (let ty = 0; ty < 11; ty++) {
-      for (let tx = 0; tx < 7; tx++) {
-        const sx = Math.min(comp.x1, comp.x0 + Math.floor(((tx + 0.5) * bw) / 7));
-        const sy = Math.min(comp.y1, comp.y0 + Math.floor(((ty + 0.5) * bh) / 11));
-        vecRaw[ty * 7 + tx] = ptSet.has(sy * box.w + sx) ? 1 : 0;
+      // Width-aware rule for Valorant's narrow '1' glyph
+      if (bw <= 5) {
+        const one = ranked.find((r) => r.digit === 1);
+        if (one && one.score >= 0.48) {
+          best = one;
+          second = ranked.find((r) => r.digit !== 1) ?? second;
+        }
+      } else if (best.digit === 1 && bw >= 7) {
+        const nextBest = ranked.find((r) => r.digit !== 1);
+        if (nextBest) {
+          best = nextBest;
+          second =
+            ranked.find((r) => r.digit !== 1 && r.digit !== best.digit) ??
+            second;
+        }
       }
-    }
-    const norm = normalizeVector(vecRaw);
 
-    let bestDigit = -1;
-    let bestScore = -1;
-    for (const tmpl of DIGIT_TEMPLATES) {
-      const s = dot(norm, tmpl.vec);
-      if (s > bestScore) {
-        bestScore = s;
-        bestDigit = tmpl.digit;
+      // Center-bar disambiguator for 0 vs 8
+      if (
+        (best.digit === 0 && second.digit === 8) ||
+        (best.digit === 8 && second.digit === 0)
+      ) {
+        let midCenter = 0;
+        for (let y = 5; y <= 6; y++) {
+          for (let x = 2; x <= 5; x++) {
+            midCenter += vecRaw[y * 8 + x];
+          }
+        }
+        midCenter /= 8;
+        if (best.digit === 0 && midCenter > 0.45) {
+          const tmp = best;
+          best = second;
+          second = tmp;
+        } else if (best.digit === 8 && midCenter < 0.25) {
+          const tmp = best;
+          best = second;
+          second = tmp;
+        }
       }
-    }
-    if (bestScore < 0.42 || bestDigit < 0) return null;
-    value = value * 10 + bestDigit;
-  }
 
-  return value >= 0 && value <= 30 ? value : null;
+      // Reject low-confidence or ambiguous digits instead of guessing wrong
+      if (best.score < 0.56 || best.score - second.score < 0.06) return null;
+      value = value * 10 + best.digit;
+    }
+
+    return value >= 0 && value <= 30 ? value : null;
+  };
+
+  return attemptRead(28) ?? attemptRead(20);
 }
 
 export async function parseValorantHud(
@@ -591,17 +767,21 @@ export async function parseValorantHud(
     rawBuffer.byteLength
   );
 
-  const leftAgents = applyCenterPackingFilter(
-    LEFT_AGENT_SLOTS.map((box, i) =>
-      matchAgentPatch(raw, HUD_WIDTH, HUD_HEIGHT, box, "left", i, templates.agents)
-    ),
-    "left"
+  const leftAgents = suppressSameTeamDuplicates(
+    applyCenterPackingFilter(
+      LEFT_AGENT_SLOTS.map((box, i) =>
+        matchAgentPatch(raw, HUD_WIDTH, HUD_HEIGHT, box, "left", i, templates.agents)
+      ),
+      "left"
+    )
   );
-  const rightAgents = applyCenterPackingFilter(
-    RIGHT_AGENT_SLOTS.map((box, i) =>
-      matchAgentPatch(raw, HUD_WIDTH, HUD_HEIGHT, box, "right", i, templates.agents)
-    ),
-    "right"
+  const rightAgents = suppressSameTeamDuplicates(
+    applyCenterPackingFilter(
+      RIGHT_AGENT_SLOTS.map((box, i) =>
+        matchAgentPatch(raw, HUD_WIDTH, HUD_HEIGHT, box, "right", i, templates.agents)
+      ),
+      "right"
+    )
   );
 
   const leftDetected = leftAgents.filter((s) => s.present);
@@ -664,10 +844,10 @@ export async function parseValorantHud(
   }
 
   const leftScore = inGame
-    ? readSingleScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX)
+    ? readScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX)
     : null;
   const rightScore = inGame
-    ? readSingleScoreBox(raw, HUD_WIDTH, ENEMY_SCORE_BOX)
+    ? readScoreBox(raw, HUD_WIDTH, ENEMY_SCORE_BOX)
     : null;
 
   const hudConfidence = inGame
