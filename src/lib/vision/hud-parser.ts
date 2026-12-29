@@ -19,181 +19,10 @@ import {
   TIMER_BOX,
   type HudBox,
 } from "./hud-layout";
-
-// Calibrated tight-bounding-box 8x14 bitmap digits matching Valorant's DIN/Tungsten HUD font
-const DIGIT_PATTERNS_8X14: Record<string, string[]> = {
-  "0": [
-    "00111100",
-    "01111110",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "01111110",
-    "00111100",
-  ],
-  "1": [
-    "00001111",
-    "00111111",
-    "11111111",
-    "11100111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-    "00000111",
-  ],
-  "2": [
-    "01111100",
-    "11111110",
-    "11000111",
-    "00000011",
-    "00000011",
-    "00000111",
-    "00001110",
-    "00011100",
-    "00111000",
-    "01110000",
-    "11100000",
-    "11000000",
-    "11111111",
-    "11111111",
-  ],
-  "3": [
-    "00111100",
-    "01111110",
-    "11000011",
-    "00000011",
-    "00000011",
-    "00011110",
-    "00111110",
-    "00000111",
-    "00000011",
-    "00000011",
-    "00000011",
-    "11000011",
-    "01111110",
-    "00111100",
-  ],
-  "4": [
-    "00001100",
-    "00001100",
-    "00011000",
-    "00011000",
-    "00110000",
-    "00110110",
-    "01100110",
-    "01100110",
-    "11000110",
-    "11111111",
-    "11111111",
-    "00000110",
-    "00000110",
-    "00000110",
-  ],
-  "5": [
-    "11111111",
-    "11111111",
-    "11000000",
-    "11000000",
-    "11000000",
-    "11111100",
-    "11111110",
-    "00000011",
-    "00000011",
-    "00000011",
-    "00000011",
-    "11000011",
-    "01111110",
-    "00111100",
-  ],
-  "6": [
-    "00001100",
-    "00011000",
-    "00110000",
-    "00110000",
-    "01100000",
-    "01111100",
-    "11111110",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "01111110",
-    "00111100",
-  ],
-  "7": [
-    "11111111",
-    "11111111",
-    "11000011",
-    "11000110",
-    "00000110",
-    "00001100",
-    "00001100",
-    "00011000",
-    "00011000",
-    "00110000",
-    "00110000",
-    "01100000",
-    "01100000",
-    "01100000",
-  ],
-  "8": [
-    "00111100",
-    "01111110",
-    "11000011",
-    "11000011",
-    "11000011",
-    "01111110",
-    "01111110",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "01111110",
-    "00111100",
-  ],
-  "9": [
-    "00111100",
-    "01111110",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "11000011",
-    "01111111",
-    "00111110",
-    "00000110",
-    "00001100",
-    "00001100",
-    "00011000",
-    "00110000",
-  ],
-};
-
-const DIGIT_TEMPLATES: Array<{ digit: number; vec: Float32Array }> =
-  Object.entries(DIGIT_PATTERNS_8X14).map(([d, rows]) => {
-    const raw = new Float32Array(14 * 8);
-    for (let y = 0; y < 14; y++) {
-      for (let x = 0; x < 8; x++) {
-        raw[y * 8 + x] = rows[y][x] === "1" ? 1 : 0;
-      }
-    }
-    return { digit: Number(d), vec: normalizeVector(raw) };
-  });
+import {
+  SCORE_DIGIT_TEMPLATES,
+  type ScoreDigitTemplate,
+} from "./score-templates";
 
 function dot(a: Float32Array, b: Float32Array): number {
   let s = 0;
@@ -527,6 +356,193 @@ function sampleTimerContrast(
   return Math.min(1, whiteFrac + std / 220);
 }
 
+function extractWindowPatch(
+  fg: Float32Array,
+  boxW: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): Float32Array {
+  const patch = new Float32Array(w * h);
+  for (let ty = 0; ty < h; ty++) {
+    for (let tx = 0; tx < w; tx++) {
+      patch[ty * w + tx] = fg[(y + ty) * boxW + (x + tx)];
+    }
+  }
+  return patch;
+}
+
+function scoreWindowAt(
+  fg: Float32Array,
+  boxW: number,
+  x: number,
+  y: number,
+  tmpl: ScoreDigitTemplate
+): number {
+  const patch = extractWindowPatch(fg, boxW, x, y, tmpl.nativeWidth, 14);
+  let sSum = 0;
+  for (const i of tmpl.strokeIdx) sSum += patch[i];
+  const sMean = sSum / Math.max(1, tmpl.strokeIdx.length);
+  if (sMean < 0.45) return -1;
+
+  let bSum = 0;
+  for (const i of tmpl.bgIdx) bSum += patch[i];
+  const bMean = bSum / Math.max(1, tmpl.bgIdx.length);
+  if (sMean - bMean < 0.25) return -1;
+
+  return dot(normalizeVector(patch), tmpl.vecNative);
+}
+
+function disambiguateZeroEight(
+  best: { digit: number; score: number },
+  second: { digit: number; score: number },
+  patch8x14: Float32Array
+): [{ digit: number; score: number }, { digit: number; score: number }] {
+  if (
+    (best.digit === 0 && second.digit === 8) ||
+    (best.digit === 8 && second.digit === 0)
+  ) {
+    let midCenter = 0;
+    for (let y = 5; y <= 6; y++) {
+      for (let x = 2; x <= 5; x++) {
+        midCenter += patch8x14[y * 8 + x];
+      }
+    }
+    midCenter /= 8;
+    if (best.digit === 0 && midCenter > 0.45) return [second, best];
+    if (best.digit === 8 && midCenter < 0.25) return [second, best];
+  }
+  return [best, second];
+}
+
+function slidingWindowReadScore(
+  fg: Float32Array,
+  boxW: number,
+  boxH: number
+): number | null {
+  let maxFg = 0;
+  for (let i = 0; i < fg.length; i++) {
+    if (fg[i] > maxFg) maxFg = fg[i];
+  }
+  if (maxFg < 0.5) return null;
+
+  const evalAllDigitsAt = (x: number, y: number) => {
+    const scored: Array<{ digit: number; score: number; nw: number }> = [];
+    for (const t of SCORE_DIGIT_TEMPLATES) {
+      if (x + t.nativeWidth > boxW - 1) continue;
+      const s = scoreWindowAt(fg, boxW, x, y, t);
+      if (s > 0) scored.push({ digit: t.digit, score: s, nw: t.nativeWidth });
+    }
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => b.score - a.score);
+    let best = { digit: scored[0].digit, score: scored[0].score };
+    let second = {
+      digit: scored[1]?.digit ?? -1,
+      score: scored[1]?.score ?? 0,
+    };
+    if (
+      x + 8 <= boxW &&
+      ((best.digit === 0 && second.digit === 8) ||
+        (best.digit === 8 && second.digit === 0))
+    ) {
+      const p8 = extractWindowPatch(fg, boxW, x, y, 8, 14);
+      [best, second] = disambiguateZeroEight(best, second, p8);
+    }
+    const nw =
+      SCORE_DIGIT_TEMPLATES.find((t) => t.digit === best.digit)?.nativeWidth ??
+      8;
+    return { best, second, nw };
+  };
+
+  // 1) Single-digit centered scan
+  let bestSingle = { d: -1, s: -1, second: -1, x: 0, y: 0, nw: 8 };
+  for (let y = 1; y <= boxH - 15; y++) {
+    for (let x = 9; x <= 19; x++) {
+      const r = evalAllDigitsAt(x, y);
+      if (!r) continue;
+      if (r.best.score > bestSingle.s) {
+        bestSingle = {
+          d: r.best.digit,
+          s: r.best.score,
+          second: r.second.score,
+          x,
+          y,
+          nw: r.nw,
+        };
+      }
+    }
+  }
+
+  // 2) Two-digit scan (10..29) aligned on same row
+  const tensTmpls = SCORE_DIGIT_TEMPLATES.filter(
+    (t) => t.digit === 1 || t.digit === 2
+  );
+  let bestPair = { val: -1, avgS: -1 };
+  for (let y = 1; y <= boxH - 15; y++) {
+    for (let x1 = 4; x1 <= 14; x1++) {
+      for (const t1 of tensTmpls) {
+        if (x1 + t1.nativeWidth > boxW - 1) continue;
+        const s1 = scoreWindowAt(fg, boxW, x1, y, t1);
+        if (s1 < 0.68) continue;
+
+        const altT1 = tensTmpls.find((t) => t.digit !== t1.digit);
+        const altS1 =
+          altT1 && x1 + altT1.nativeWidth <= boxW - 1
+            ? scoreWindowAt(fg, boxW, x1, y, altT1)
+            : 0;
+        if (s1 - Math.max(0, altS1) < 0.08) continue;
+
+        for (let gap = 1; gap <= 4; gap++) {
+          const x2 = x1 + t1.nativeWidth + gap;
+          const r2 = evalAllDigitsAt(x2, y);
+          if (!r2) continue;
+          if (r2.best.score < 0.68 || r2.best.score - r2.second.score < 0.07) {
+            continue;
+          }
+          const val = t1.digit * 10 + r2.best.digit;
+          if (val > 30) continue;
+          const avgS = (s1 + r2.best.score) / 2;
+          if (avgS > bestPair.avgS) {
+            bestPair = { val, avgS };
+          }
+        }
+      }
+    }
+  }
+
+  if (bestPair.val >= 10 && bestPair.avgS >= 0.72) {
+    return bestPair.val;
+  }
+
+  if (
+    bestSingle.d >= 0 &&
+    bestSingle.s >= 0.73 &&
+    bestSingle.s - bestSingle.second >= 0.08
+  ) {
+    // Flank guard: ensure a single-digit match isn't half of a double-digit score
+    let leftPeak = 0;
+    let rightPeak = 0;
+    for (let y = bestSingle.y; y < bestSingle.y + 14; y++) {
+      for (let x = 2; x < Math.max(2, bestSingle.x - 2); x++) {
+        if (fg[y * boxW + x] > 0.65) leftPeak += 1;
+      }
+      for (
+        let x = Math.min(boxW - 2, bestSingle.x + bestSingle.nw + 2);
+        x < boxW - 2;
+        x++
+      ) {
+        if (fg[y * boxW + x] > 0.65) rightPeak += 1;
+      }
+    }
+    if (leftPeak <= 18 && rightPeak <= 18) {
+      return bestSingle.d;
+    }
+  }
+
+  return null;
+}
+
 export function readScoreBox(
   rawFrame: Uint8Array,
   frameW: number,
@@ -596,6 +612,7 @@ export function readScoreBox(
     // 8-connected components keep thin diagonal strokes (6, 4, 2, 7, 9) intact
     const visited = new Uint8Array(box.w * box.h);
     const comps: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+    let droppedLargeComponent = false;
 
     for (let y = 0; y < box.h; y++) {
       for (let x = 0; x < box.w; x++) {
@@ -635,8 +652,19 @@ export function readScoreBox(
 
         const bw = bx1 - bx0 + 1;
         const bh = by1 - by0 + 1;
-        if (bh < 10 || bh > 16 || bw < 2 || bw > 22 || count < 12) continue;
-        if (by0 === 0 && by1 === box.h - 1 && bw > 11) continue;
+        if (bh < 10 || bh > 16 || bw < 2 || bw > 22 || count < 12) {
+          // A large tall blob merged with noise/glare means one digit may be
+          // hidden inside it — defer to sliding-window fallback instead of
+          // returning only the surviving sibling digit (e.g. 12 -> 2).
+          if (bh >= 10 && bw > 11 && count >= 12) {
+            droppedLargeComponent = true;
+          }
+          continue;
+        }
+        if (by0 === 0 && by1 === box.h - 1 && bw > 11) {
+          droppedLargeComponent = true;
+          continue;
+        }
 
         // Split touching double-digit components at vertical valley
         if (bw >= 13) {
@@ -659,6 +687,8 @@ export function readScoreBox(
         }
       }
     }
+
+    if (droppedLargeComponent) return null;
 
     comps.sort((a, b) => a.x0 - b.x0);
     if (comps.length === 0 || comps.length > 2) return null;
@@ -690,9 +720,9 @@ export function readScoreBox(
       }
 
       const norm = normalizeVector(vecRaw);
-      const ranked = DIGIT_TEMPLATES.map((t) => ({
+      const ranked = SCORE_DIGIT_TEMPLATES.map((t) => ({
         digit: t.digit,
-        score: dot(norm, t.vec),
+        score: dot(norm, t.vec8),
       })).sort((a, b) => b.score - a.score);
 
       let best = ranked[0];
@@ -701,7 +731,7 @@ export function readScoreBox(
       // Width-aware rule for Valorant's narrow '1' glyph
       if (bw <= 5) {
         const one = ranked.find((r) => r.digit === 1);
-        if (one && one.score >= 0.48) {
+        if (one && one.score >= 0.55) {
           best = one;
           second = ranked.find((r) => r.digit !== 1) ?? second;
         }
@@ -715,38 +745,21 @@ export function readScoreBox(
         }
       }
 
-      // Center-bar disambiguator for 0 vs 8
-      if (
-        (best.digit === 0 && second.digit === 8) ||
-        (best.digit === 8 && second.digit === 0)
-      ) {
-        let midCenter = 0;
-        for (let y = 5; y <= 6; y++) {
-          for (let x = 2; x <= 5; x++) {
-            midCenter += vecRaw[y * 8 + x];
-          }
-        }
-        midCenter /= 8;
-        if (best.digit === 0 && midCenter > 0.45) {
-          const tmp = best;
-          best = second;
-          second = tmp;
-        } else if (best.digit === 8 && midCenter < 0.25) {
-          const tmp = best;
-          best = second;
-          second = tmp;
-        }
-      }
+      [best, second] = disambiguateZeroEight(best, second, vecRaw);
 
       // Reject low-confidence or ambiguous digits instead of guessing wrong
-      if (best.score < 0.56 || best.score - second.score < 0.06) return null;
+      if (best.score < 0.62 || best.score - second.score < 0.07) return null;
       value = value * 10 + best.digit;
     }
 
     return value >= 0 && value <= 30 ? value : null;
   };
 
-  return attemptRead(28) ?? attemptRead(20);
+  return (
+    attemptRead(28) ??
+    attemptRead(20) ??
+    slidingWindowReadScore(fg, box.w, box.h)
+  );
 }
 
 export async function parseValorantHud(
