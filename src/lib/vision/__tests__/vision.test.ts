@@ -20,6 +20,7 @@ import {
   RIGHT_AGENT_SLOTS,
 } from "@/lib/vision/hud-layout";
 import { readScoreBox } from "@/lib/vision/hud-parser";
+import { SCORE_DIGIT_TEMPLATES } from "@/lib/vision/score-templates";
 import {
   clearSweepEtagCache,
   repollIncompleteStreamsForAllAlive,
@@ -1251,5 +1252,93 @@ describe("HUD alignment and ETag re-polling", () => {
     // Blown-out bright white sky must return null instead of hallucinating a score
     const whiteSky = renderScore("8", [235, 235, 235]);
     expect(readScoreBox(whiteSky, HUD_WIDTH, ALLY_SCORE_BOX)).toBeNull();
+  });
+
+  it("provides unit-norm real-capture score templates for all digits 0..9", () => {
+    expect(SCORE_DIGIT_TEMPLATES.map((t) => t.digit)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
+    for (const t of SCORE_DIGIT_TEMPLATES) {
+      let norm8 = 0;
+      for (let i = 0; i < t.vec8.length; i++) norm8 += t.vec8[i] * t.vec8[i];
+      let normNative = 0;
+      for (let i = 0; i < t.vecNative.length; i++) {
+        normNative += t.vecNative[i] * t.vecNative[i];
+      }
+      expect(norm8).toBeCloseTo(1, 3);
+      expect(normNative).toBeCloseTo(1, 3);
+    }
+  });
+
+  it("rescues single and double digits via sliding-window fallback when noise bridges into the glyph", () => {
+    const paint = (
+      frame: Uint8Array,
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      rgb: [number, number, number]
+    ) => {
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          const p = ((y + dy) * HUD_WIDTH + (x + dx)) * 3;
+          frame[p] = rgb[0];
+          frame[p + 1] = rgb[1];
+          frame[p + 2] = rgb[2];
+        }
+      }
+    };
+
+    const drawTemplate = (
+      frame: Uint8Array,
+      digit: number,
+      x0: number,
+      y0: number,
+      bg: [number, number, number]
+    ) => {
+      const tmpl = SCORE_DIGIT_TEMPLATES.find((t) => t.digit === digit)!;
+      // Recover smooth 0..1 intensity from stored unit vector
+      const vals = Array.from(tmpl.vecNative);
+      const minV = Math.min(...vals);
+      const maxV = Math.max(...vals);
+      const span = Math.max(1e-6, maxV - minV);
+      for (let y = 0; y < 14; y++) {
+        for (let x = 0; x < tmpl.nativeWidth; x++) {
+          const alpha = (tmpl.vecNative[y * tmpl.nativeWidth + x] - minV) / span;
+          const p = ((y0 + y) * HUD_WIDTH + (x0 + x)) * 3;
+          frame[p] = Math.round(bg[0] + (248 - bg[0]) * alpha);
+          frame[p + 1] = Math.round(bg[1] + (248 - bg[1]) * alpha);
+          frame[p + 2] = Math.round(bg[2] + (248 - bg[2]) * alpha);
+        }
+      }
+    };
+
+    const makeFrame = (bg: [number, number, number]) => {
+      const frame = new Uint8Array(HUD_WIDTH * HUD_HEIGHT * 3);
+      for (let i = 0; i < HUD_WIDTH * HUD_HEIGHT; i++) {
+        frame[i * 3] = bg[0];
+        frame[i * 3 + 1] = bg[1];
+        frame[i * 3 + 2] = bg[2];
+      }
+      return frame;
+    };
+
+    const bg: [number, number, number] = [95, 118, 124];
+
+    // Single digit '6' with a full-height left-edge streak bridged into the glyph
+    const f6 = makeFrame(bg);
+    drawTemplate(f6, 6, ALLY_SCORE_BOX.x + 13, ALLY_SCORE_BOX.y + 3, bg);
+    paint(f6, ALLY_SCORE_BOX.x, ALLY_SCORE_BOX.y, 2, ALLY_SCORE_BOX.h, [248, 248, 248]);
+    paint(f6, ALLY_SCORE_BOX.x + 2, ALLY_SCORE_BOX.y + 10, 12, 1, [248, 248, 248]);
+    expect(readScoreBox(f6, HUD_WIDTH, ALLY_SCORE_BOX)).toBe(6);
+
+    // Double digit '12' with a full-height left-edge streak bridged into '1'
+    // (must NOT drop the merged '1' and misread as '2')
+    const f12 = makeFrame(bg);
+    drawTemplate(f12, 1, ALLY_SCORE_BOX.x + 9, ALLY_SCORE_BOX.y + 3, bg);
+    drawTemplate(f12, 2, ALLY_SCORE_BOX.x + 16, ALLY_SCORE_BOX.y + 3, bg);
+    paint(f12, ALLY_SCORE_BOX.x, ALLY_SCORE_BOX.y, 2, ALLY_SCORE_BOX.h, [248, 248, 248]);
+    paint(f12, ALLY_SCORE_BOX.x + 2, ALLY_SCORE_BOX.y + 10, 10, 1, [248, 248, 248]);
+    expect(readScoreBox(f12, HUD_WIDTH, ALLY_SCORE_BOX)).toBe(12);
   });
 });
