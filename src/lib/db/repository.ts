@@ -489,6 +489,7 @@ export class KlipsRepository {
   }
 
   listFilteredHudSnapshots(options: {
+    search?: string;
     agents?: string[];
     teamA?: string[];
     teamB?: string[];
@@ -508,6 +509,7 @@ export class KlipsRepository {
     const norm = (name: string) =>
       name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 
+    const q = (options.search ?? "").trim().toLowerCase().replace(/^@+/, "");
     const agents = (options.agents ?? []).map(norm).filter(Boolean);
     const teamA = (options.teamA ?? []).map(norm).filter(Boolean);
     const teamB = (options.teamB ?? []).map(norm).filter(Boolean);
@@ -545,6 +547,11 @@ export class KlipsRepository {
 
     for (const row of rows) {
       const snap = this.mapHudRow(row);
+      if (q) {
+        const haystack =
+          `${snap.twitchLogin} ${snap.twitchDisplayName} ${snap.streamTitle}`.toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
       const leftSet = new Set(snap.leftAgents.map(norm).filter(Boolean));
       const rightSet = new Set(snap.rightAgents.map(norm).filter(Boolean));
 

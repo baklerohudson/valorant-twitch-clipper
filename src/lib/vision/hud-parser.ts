@@ -9,8 +9,10 @@ import {
 import {
   ALLY_BAR_SAMPLE,
   ALLY_SCORE_BOX,
+  ALLY_SCORE_YOLO_BOX,
   ENEMY_BAR_SAMPLE,
   ENEMY_SCORE_BOX,
+  ENEMY_SCORE_YOLO_BOX,
   HUD_HEIGHT,
   HUD_WIDTH,
   LEFT_AGENT_SLOTS,
@@ -23,6 +25,10 @@ import {
   SCORE_DIGIT_TEMPLATES,
   type ScoreDigitTemplate,
 } from "./score-templates";
+import {
+  getYoloScoreModelStatus,
+  readScoreBoxYolo,
+} from "./yolo-score-ocr";
 
 function dot(a: Float32Array, b: Float32Array): number {
   let s = 0;
@@ -856,12 +862,29 @@ export async function parseValorantHud(
     reason += ` [partial ${leftDetected.length}v${rightDetected.length} — agents dead]`;
   }
 
-  const leftScore = inGame
-    ? readScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX)
-    : null;
-  const rightScore = inGame
-    ? readScoreBox(raw, HUD_WIDTH, ENEMY_SCORE_BOX)
-    : null;
+  let leftScore: number | null = null;
+  let rightScore: number | null = null;
+  let scoreEngine: "yolov8n" | "classical" = "classical";
+
+  if (inGame) {
+    const yoloAvailable = getYoloScoreModelStatus().available;
+    if (yoloAvailable) {
+      const [yLeft, yRight] = await Promise.all([
+        readScoreBoxYolo(raw, HUD_WIDTH, HUD_HEIGHT, ALLY_SCORE_YOLO_BOX),
+        readScoreBoxYolo(raw, HUD_WIDTH, HUD_HEIGHT, ENEMY_SCORE_YOLO_BOX),
+      ]);
+      leftScore =
+        yLeft !== null ? yLeft : readScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX);
+      rightScore =
+        yRight !== null
+          ? yRight
+          : readScoreBox(raw, HUD_WIDTH, ENEMY_SCORE_BOX);
+      scoreEngine = "yolov8n";
+    } else {
+      leftScore = readScoreBox(raw, HUD_WIDTH, ALLY_SCORE_BOX);
+      rightScore = readScoreBox(raw, HUD_WIDTH, ENEMY_SCORE_BOX);
+    }
+  }
 
   const hudConfidence = inGame
     ? Number(
@@ -882,6 +905,7 @@ export async function parseValorantHud(
     rightAgents,
     leftScore,
     rightScore,
+    scoreEngine,
     allyTintScore,
     enemyTintScore,
     timerContrast,

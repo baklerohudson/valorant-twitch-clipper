@@ -313,6 +313,7 @@ export interface HudParseResult {
   rightAgents: DetectedHudSlot[];
   leftScore: number | null;
   rightScore: number | null;
+  scoreEngine?: "yolov8n" | "classical";
   allyTintScore: number;
   enemyTintScore: number;
   timerContrast: number;
@@ -378,6 +379,13 @@ export interface IndexerDaemonStatus {
   recentEvents: IndexerDaemonEvent[];
 }
 
+export interface YoloScoreModelStatus {
+  available: boolean;
+  loaded: boolean;
+  modelPath: string;
+  error: string | null;
+}
+
 export interface IndexerStatusResponse {
   totalSnapshots: number;
   inGameSnapshots: number;
@@ -385,6 +393,7 @@ export interface IndexerStatusResponse {
   templateCount: number;
   isSweeping: boolean;
   daemon?: IndexerDaemonStatus;
+  yoloScoreModel?: YoloScoreModelStatus;
   availableAgents?: string[];
   filteredMatchCount?: number;
   snapshotsPage?: number;

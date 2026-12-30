@@ -28,6 +28,9 @@ export const RIGHT_AGENT_SLOTS: HudBox[] = [
 
 export const ALLY_SCORE_BOX: HudBox = { x: 532, y: 23, w: 34, h: 20 };
 export const ENEMY_SCORE_BOX: HudBox = { x: 714, y: 23, w: 34, h: 20 };
+export const ALLY_SCORE_YOLO_BOX: HudBox = { x: 524, y: 18, w: 48, h: 30 };
+export const ENEMY_SCORE_YOLO_BOX: HudBox = { x: 706, y: 18, w: 48, h: 30 };
+export const YOLO_SCORE_INPUT_SIZE = 128;
 export const TIMER_BOX: HudBox = { x: 612, y: 20, w: 56, h: 26 };
 
 export const HUD_TOP_STRIP_VIEWBOX: HudBox = { x: 260, y: 0, w: 760, h: 88 };

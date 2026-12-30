@@ -6,6 +6,7 @@ import {
 } from "@/lib/vision/agent-templates";
 import { getIndexerDaemonStatus } from "@/lib/vision/daemon";
 import { isIndexerSweeping } from "@/lib/vision/indexer";
+import { getYoloScoreModelStatus } from "@/lib/vision/yolo-score-ocr";
 import type { IndexerStatusResponse } from "@/lib/types";
 
 function parseListParam(raw: string | null): string[] {
@@ -22,6 +23,7 @@ export async function GET(request: NextRequest) {
   const stats = repo.getIndexerStats();
 
   const sp = request.nextUrl.searchParams;
+  const search = (sp.get("q") ?? "").trim();
   const agents = parseListParam(sp.get("agents"));
   const teamA = parseListParam(sp.get("teamA"));
   const teamB = parseListParam(sp.get("teamB"));
@@ -40,6 +42,7 @@ export async function GET(request: NextRequest) {
       : 25;
 
   const result = repo.listFilteredHudSnapshots({
+    search,
     agents,
     teamA,
     teamB,
@@ -57,6 +60,7 @@ export async function GET(request: NextRequest) {
     templateCount: getCachedTemplateCount(),
     isSweeping: isIndexerSweeping(),
     daemon: getIndexerDaemonStatus(),
+    yoloScoreModel: getYoloScoreModelStatus(),
     availableAgents: getCachedAgentNames(),
     filteredMatchCount: result.totalMatches,
     snapshotsPage: result.page,
