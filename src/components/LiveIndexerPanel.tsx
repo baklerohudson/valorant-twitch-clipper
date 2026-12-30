@@ -121,14 +121,27 @@ export function LiveIndexerPanel({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [dedupeByStreamer, setDedupeByStreamer] = useState(true);
+  const [streamQuery, setStreamQuery] = useState("");
+  const [debouncedStreamQuery, setDebouncedStreamQuery] = useState("");
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedStreamQuery(streamQuery.trim());
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [streamQuery]);
 
   const hasActiveFilter =
-    filterTab === "any_side"
+    Boolean(debouncedStreamQuery) ||
+    (filterTab === "any_side"
       ? selectedAgents.length > 0 || windowMin > 0
-      : teamAAgents.length > 0 || teamBAgents.length > 0 || windowMin > 0;
+      : teamAAgents.length > 0 || teamBAgents.length > 0 || windowMin > 0);
 
   const loadStatus = useCallback(async () => {
     const qs = new URLSearchParams();
+    if (debouncedStreamQuery) {
+      qs.set("q", debouncedStreamQuery);
+    }
     if (filterTab === "any_side" && selectedAgents.length > 0) {
       qs.set("agents", selectedAgents.join(","));
       qs.set("mode", agentMatchMode);
@@ -155,6 +168,7 @@ export function LiveIndexerPanel({
       setLoading(false);
     }
   }, [
+    debouncedStreamQuery,
     filterTab,
     selectedAgents,
     agentMatchMode,
@@ -220,6 +234,8 @@ export function LiveIndexerPanel({
     setTeamBAgents([]);
     setWindowMin(0);
     setAgentQuery("");
+    setStreamQuery("");
+    setDebouncedStreamQuery("");
     setPage(1);
   };
 
@@ -396,7 +412,22 @@ export function LiveIndexerPanel({
               bars are repolled every 30s via ETag until all 10 agents are alive.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              title={
+                status?.yoloScoreModel?.available
+                  ? `Using YOLOv8n ONNX score model (${status.yoloScoreModel.modelPath})`
+                  : "Drop score-yolov8n.onnx in data/models/ to enable YOLOv8n score OCR"
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                status?.yoloScoreModel?.available
+                  ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-200"
+                  : "border-white/[0.08] bg-[#090b10] text-[#8f98ab]"
+              }`}
+            >
+              Score OCR:{" "}
+              {status?.yoloScoreModel?.available ? "YOLOv8n ONNX" : "Classical"}
+            </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
                 running
@@ -914,6 +945,35 @@ export function LiveIndexerPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative w-full sm:w-52">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6b758a]" />
+              <input
+                type="text"
+                value={streamQuery}
+                onChange={(e) => {
+                  setStreamQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search streamer or title…"
+                aria-label="Search indexed streams"
+                className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#090b10] pr-7 pl-8 text-xs text-[#f1f3f8] placeholder-[#6b758a] focus:border-[#9146ff] focus:outline-none"
+              />
+              {streamQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreamQuery("");
+                    setDebouncedStreamQuery("");
+                    setPage(1);
+                  }}
+                  aria-label="Clear stream search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-[#6b758a] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
             <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#090b10] p-0.5">
               <button
                 type="button"

@@ -22,6 +22,10 @@ import {
 import { readScoreBox } from "@/lib/vision/hud-parser";
 import { SCORE_DIGIT_TEMPLATES } from "@/lib/vision/score-templates";
 import {
+  buildYoloScoreTensor,
+  decodeYoloScoreOutput,
+} from "@/lib/vision/yolo-score-ocr";
+import {
   clearSweepEtagCache,
   repollIncompleteStreamsForAllAlive,
   runLiveIndexerSweep,
@@ -1048,6 +1052,22 @@ describe("HUD alignment and ETag re-polling", () => {
       dedupeByStreamer: false,
     });
     expect(noDedupe.totalMatches).toBe(2);
+
+    // Search strips leading '@' and matches login, display name, or stream title
+    const byLogin = repo.listFilteredHudSnapshots({ search: "@streamer_two" });
+    expect(byLogin.totalMatches).toBe(1);
+    expect(byLogin.snapshots[0].twitchLogin).toBe("streamer_two");
+
+    const byDisplay = repo.listFilteredHudSnapshots({ search: "StreamerThree" });
+    expect(byDisplay.totalMatches).toBe(1);
+    expect(byDisplay.snapshots[0].twitchLogin).toBe("streamer_three");
+
+    const byTitleAndAgent = repo.listFilteredHudSnapshots({
+      search: "ranked",
+      agents: ["Breach"],
+    });
+    expect(byTitleAndAgent.totalMatches).toBe(1);
+    expect(byTitleAndAgent.snapshots[0].twitchLogin).toBe("streamer_three");
   });
 
   it("paginates all matching snapshots across pages 1..X with clamping", () => {
@@ -1340,5 +1360,89 @@ describe("HUD alignment and ETag re-polling", () => {
     paint(f12, ALLY_SCORE_BOX.x, ALLY_SCORE_BOX.y, 2, ALLY_SCORE_BOX.h, [248, 248, 248]);
     paint(f12, ALLY_SCORE_BOX.x + 2, ALLY_SCORE_BOX.y + 10, 10, 1, [248, 248, 248]);
     expect(readScoreBox(f12, HUD_WIDTH, ALLY_SCORE_BOX)).toBe(12);
+  });
+
+  it("letterboxes score crops into NCHW 128x128 tensors with 114/255 padding", () => {
+    const frame = new Uint8Array(HUD_WIDTH * HUD_HEIGHT * 3);
+    const box = { x: 524, y: 18, w: 48, h: 30 };
+    for (let y = box.y; y < box.y + box.h; y++) {
+      for (let x = box.x; x < box.x + box.w; x++) {
+        const p = (y * HUD_WIDTH + x) * 3;
+        frame[p] = 255; // R
+        frame[p + 1] = 128; // G
+        frame[p + 2] = 0; // B
+      }
+    }
+
+    const tensor = buildYoloScoreTensor(frame, HUD_WIDTH, HUD_HEIGHT, box);
+    const plane = 128 * 128;
+    expect(tensor.length).toBe(3 * plane);
+
+    // Top & bottom 24px bands must be letterbox grey (114/255)
+    expect(tensor[0]).toBeCloseTo(114 / 255, 3);
+    expect(tensor[23 * 128 + 64]).toBeCloseTo(114 / 255, 3);
+    expect(tensor[104 * 128 + 64]).toBeCloseTo(114 / 255, 3);
+
+    // Center row (y=64, x=64) must map to RGB (1.0, 128/255, 0.0)
+    expect(tensor[64 * 128 + 64]).toBeCloseTo(1, 3);
+    expect(tensor[plane + 64 * 128 + 64]).toBeCloseTo(128 / 255, 3);
+    expect(tensor[2 * plane + 64 * 128 + 64]).toBeCloseTo(0, 3);
+  });
+
+  it("decodes YOLOv8n [1,14,N] and [1,K,6] score outputs with class-agnostic NMS and rejects ambiguous hits", () => {
+    // Build [1, 14, 4]: digit 1 + overlapping lower-conf digit 7 (NMS must suppress 7),
+    // digit 3 to the right -> 13, and one low-conf box ignored.
+    const n = 4;
+    const out14 = new Float32Array(14 * n);
+    const setAnchor = (
+      i: number,
+      cx: number,
+      cy: number,
+      w: number,
+      h: number,
+      cls: number,
+      conf: number
+    ) => {
+      out14[i] = cx;
+      out14[n + i] = cy;
+      out14[2 * n + i] = w;
+      out14[3 * n + i] = h;
+      out14[(4 + cls) * n + i] = conf;
+    };
+    setAnchor(0, 50, 64, 14, 38, 1, 0.92);
+    setAnchor(1, 51, 64, 14, 38, 7, 0.61); // overlaps anchor 0 -> suppressed by NMS
+    setAnchor(2, 74, 64, 22, 38, 3, 0.88);
+    setAnchor(3, 18, 64, 20, 38, 9, 0.2); // below confThreshold
+
+    const d13 = decodeYoloScoreOutput(out14, [1, 14, n]);
+    expect(d13.score).toBe(13);
+    expect(d13.detections).toHaveLength(2);
+
+    // Single digit [1, 14, 1] -> 7
+    const outSingle = new Float32Array(14);
+    outSingle[0] = 64;
+    outSingle[1] = 64;
+    outSingle[2] = 22;
+    outSingle[3] = 38;
+    outSingle[4 + 7] = 0.89;
+    expect(decodeYoloScoreOutput(outSingle, [1, 14, 1]).score).toBe(7);
+
+    // NMS-exported [1, 2, 6] -> 24
+    const out6 = new Float32Array([
+      42, 45, 62, 83, 0.91, 2,
+      68, 45, 90, 83, 0.86, 4,
+    ]);
+    expect(decodeYoloScoreOutput(out6, [1, 2, 6]).score).toBe(24);
+
+    // Out-of-band letterbox detection or 3 digits -> null
+    const outThree = new Float32Array([
+      25, 45, 40, 83, 0.9, 1,
+      55, 45, 70, 83, 0.9, 2,
+      85, 45, 100, 83, 0.9, 3,
+    ]);
+    expect(decodeYoloScoreOutput(outThree, [1, 3, 6]).score).toBeNull();
+
+    const outPad = new Float32Array([50, 2, 70, 22, 0.95, 5]);
+    expect(decodeYoloScoreOutput(outPad, [1, 1, 6]).score).toBeNull();
   });
 });
