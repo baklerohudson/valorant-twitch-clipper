@@ -45,6 +45,14 @@ export function formatTwitchSeek(sec: number): string {
   return `${s}s`;
 }
 
+export function formatTwitchEmbedTime(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  return `${h}h${String(m).padStart(2, "0")}m${String(s).padStart(2, "0")}s`;
+}
+
 export function matchStatusMeta(status: MatchStatus): {
   label: string;
   className: string;

@@ -1,6 +1,37 @@
 import type { TwitchVod } from "@/lib/types";
 import { buildTwitchVodUrl, formatTwitchTimestamp } from "./time";
 
+const RERUN_TITLE_RE =
+  /\b(24\s*\/\s*7|re-?run|rebroadcast|vod\s*(channel|rerun|replay|loop)|replay\s*loop|always\s*live)\b/i;
+const RERUN_LOGIN_RE = /(?:vods?|reruns?|247)$/i;
+const RERUN_LOGIN_TITLE_RE = /\b(vod|rerun|replay|24\/7|archive)\b/i;
+
+export function isRerunOrRebroadcastStream(params: {
+  login?: string;
+  title?: string;
+  vodDurationSec?: number;
+}): boolean {
+  const title = params.title ?? "";
+  const login = params.login ?? "";
+  const dur = params.vodDurationSec;
+
+  if (title && RERUN_TITLE_RE.test(title)) {
+    return true;
+  }
+  if (dur !== undefined && dur > 48 * 3600) {
+    return true;
+  }
+  if (
+    login &&
+    RERUN_LOGIN_RE.test(login.trim().toLowerCase()) &&
+    ((dur !== undefined && dur > 24 * 3600) ||
+      RERUN_LOGIN_TITLE_RE.test(title))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function computeOverlapSeconds(
   startA: number,
   endA: number,
@@ -28,6 +59,15 @@ export function findBestOverlappingVod(
 
   for (const vod of vods) {
     if (vod.durationSec <= 0) continue;
+    if (
+      isRerunOrRebroadcastStream({
+        login: vod.userLogin,
+        title: vod.title,
+        vodDurationSec: vod.durationSec,
+      })
+    ) {
+      continue;
+    }
 
     // Expand VOD edges by clock-skew tolerance when checking overlap
     const paddedStart = vod.startEpochMs - toleranceMs;

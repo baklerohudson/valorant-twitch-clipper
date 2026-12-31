@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,6 +24,7 @@ import {
   formatClockMs,
   formatDurationSec,
   formatRelativeDate,
+  formatTwitchEmbedTime,
   formatTwitchSeek,
   identityMethodLabel,
   matchStatusMeta,
@@ -44,6 +45,51 @@ interface MatchDetailPanelProps {
 
 type ClipPovFilter = "all" | "enemy" | "teammate" | "duels";
 
+const VOD_OFFSET_STORAGE_PREFIX = "vtc:vod-offset:";
+const vodOffsetListeners = new Set<() => void>();
+
+function subscribeVodOffsets(cb: () => void): () => void {
+  vodOffsetListeners.add(cb);
+  return () => {
+    vodOffsetListeners.delete(cb);
+  };
+}
+
+function clampDelayOffset(sec: number): number {
+  if (!Number.isFinite(sec)) return 0;
+  return Math.max(-120, Math.min(180, Math.round(sec)));
+}
+
+function getStoredVodOffset(vodId: string): number {
+  if (typeof window === "undefined" || !vodId) return 0;
+  try {
+    const raw = window.localStorage.getItem(
+      `${VOD_OFFSET_STORAGE_PREFIX}${vodId}`
+    );
+    return raw !== null ? clampDelayOffset(Number(raw)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveStoredVodOffset(vodId: string, sec: number): void {
+  if (typeof window === "undefined" || !vodId) return;
+  const clamped = clampDelayOffset(sec);
+  try {
+    window.localStorage.setItem(
+      `${VOD_OFFSET_STORAGE_PREFIX}${vodId}`,
+      String(clamped)
+    );
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+  for (const cb of vodOffsetListeners) cb();
+}
+
+const emptySubscribe = () => () => {};
+
+const QUICK_NUDGES = [-30, -10, -5, 0, 5, 10, 30, 60] as const;
+
 export function MatchDetailPanel({
   matchResult,
   effectiveMode,
@@ -54,14 +100,28 @@ export function MatchDetailPanel({
     matchResult.clips[0]?.id ?? null
   );
   const [povFilter, setPovFilter] = useState<ClipPovFilter>("all");
-  const [delayOffsetSec, setDelayOffsetSec] = useState<number>(0);
+  const [dragDelayOffset, setDragDelayOffset] = useState<{
+    vodId: string;
+    value: number;
+  } | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState<boolean>(
     matchResult.streamers.length === 0 && matchResult.clips.length === 0
   );
   const [showUnverified, setShowUnverified] = useState<boolean>(false);
   const [dismissedKeys, setDismissedKeys] = useState<string[]>([]);
   const [localLeadInSec, setLocalLeadInSec] = useState<number>(leadInSec);
+  const [committedLeadInSec, setCommittedLeadInSec] =
+    useState<number>(leadInSec);
   const [confirmedMsg, setConfirmedMsg] = useState<string | null>(null);
+
+  const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leadInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   const visibleUnverified = useMemo(() => {
     const raw = matchResult.unverifiedCandidates ?? [];
@@ -74,7 +134,10 @@ export function MatchDetailPanel({
     const all = matchResult.clips;
     return {
       all: all.length,
-      enemy: all.filter((c) => c.role === "killed_streamer").length,
+      enemy: all.filter(
+        (c) =>
+          c.role === "killed_streamer" || c.role === "enemy_team_highlight"
+      ).length,
       teammate: all.filter((c) => c.role === "teammate_kill").length,
       duels: all.filter((c) => c.role === "killed_by_streamer").length,
     };
@@ -83,7 +146,10 @@ export function MatchDetailPanel({
   const filteredClips = useMemo(() => {
     switch (povFilter) {
       case "enemy":
-        return matchResult.clips.filter((c) => c.role === "killed_streamer");
+        return matchResult.clips.filter(
+          (c) =>
+            c.role === "killed_streamer" || c.role === "enemy_team_highlight"
+        );
       case "teammate":
         return matchResult.clips.filter((c) => c.role === "teammate_kill");
       case "duels":
@@ -153,6 +219,54 @@ export function MatchDetailPanel({
     );
   }, [filteredClips, selectedClipId]);
 
+  const activeVodId = activeClip?.vod.id ?? "";
+  const storedDelayOffsetSec = useSyncExternalStore(
+    subscribeVodOffsets,
+    () => (activeVodId ? getStoredVodOffset(activeVodId) : 0),
+    () => 0
+  );
+  const delayOffsetSec =
+    dragDelayOffset && dragDelayOffset.vodId === activeVodId
+      ? dragDelayOffset.value
+      : storedDelayOffsetSec;
+
+  const handleDelaySliderChange = (nextVal: number) => {
+    if (!activeVodId) return;
+    const clamped = clampDelayOffset(nextVal);
+    setDragDelayOffset({ vodId: activeVodId, value: clamped });
+    if (delayTimerRef.current) clearTimeout(delayTimerRef.current);
+    delayTimerRef.current = setTimeout(() => {
+      saveStoredVodOffset(activeVodId, clamped);
+      setDragDelayOffset(null);
+    }, 350);
+  };
+
+  const handleDelayNudge = (value: number) => {
+    if (!activeVodId) return;
+    const clamped = clampDelayOffset(value);
+    if (delayTimerRef.current) {
+      clearTimeout(delayTimerRef.current);
+      delayTimerRef.current = null;
+    }
+    setDragDelayOffset(null);
+    saveStoredVodOffset(activeVodId, clamped);
+  };
+
+  const handleLeadInSliderChange = (nextVal: number) => {
+    setLocalLeadInSec(nextVal);
+    if (leadInTimerRef.current) clearTimeout(leadInTimerRef.current);
+    leadInTimerRef.current = setTimeout(() => {
+      setCommittedLeadInSec(nextVal);
+    }, 350);
+  };
+
+  const getClipDisplayOffset = (vodId: string): number => {
+    if (dragDelayOffset && dragDelayOffset.vodId === vodId) {
+      return dragDelayOffset.value;
+    }
+    return isClient ? getStoredVodOffset(vodId) : 0;
+  };
+
   const parentHost =
     typeof window !== "undefined" ? window.location.hostname : "localhost";
 
@@ -165,13 +279,23 @@ export function MatchDetailPanel({
         activeClip.timing.rawOffsetSec - localLeadInSec + delayOffsetSec
       )
     );
+    const embedSeekSec = Math.max(
+      0,
+      Math.min(
+        activeClip.vod.durationSec,
+        activeClip.timing.rawOffsetSec -
+          committedLeadInSec +
+          storedDelayOffsetSec
+      )
+    );
     const timestampStr = formatTwitchSeek(seekSec);
+    const embedTimeStr = formatTwitchEmbedTime(embedSeekSec);
     const directUrl = `https://www.twitch.tv/videos/${encodeURIComponent(
       activeClip.vod.id
     )}?t=${timestampStr}`;
     const embedUrl = `https://player.twitch.tv/?video=${encodeURIComponent(
       activeClip.vod.id
-    )}&time=${timestampStr}&parent=${encodeURIComponent(
+    )}&time=${embedTimeStr}&parent=${encodeURIComponent(
       parentHost
     )}&autoplay=false`;
     return {
@@ -180,7 +304,14 @@ export function MatchDetailPanel({
       directUrl,
       embedUrl,
     };
-  }, [activeClip, localLeadInSec, delayOffsetSec, parentHost]);
+  }, [
+    activeClip,
+    localLeadInSec,
+    delayOffsetSec,
+    committedLeadInSec,
+    storedDelayOffsetSec,
+    parentHost,
+  ]);
 
   const statusMeta = matchStatusMeta(matchResult.status);
 
@@ -550,9 +681,19 @@ export function MatchDetailPanel({
                   const roleLabel =
                     clip.role === "killed_streamer"
                       ? "You killed streamer"
-                      : clip.role === "teammate_kill"
-                        ? "Teammate POV"
-                        : "Streamer killed you";
+                      : clip.role === "enemy_team_highlight"
+                        ? "Enemy team POV · confirm player"
+                        : clip.role === "teammate_kill"
+                          ? "Teammate POV"
+                          : "Streamer killed you";
+                  const cardOffset = getClipDisplayOffset(clip.vod.id);
+                  const cardSeekSec = Math.max(
+                    0,
+                    Math.min(
+                      clip.vod.durationSec,
+                      clip.timing.rawOffsetSec - localLeadInSec + cardOffset
+                    )
+                  );
                   return (
                     <button
                       key={clip.id}
@@ -582,7 +723,7 @@ export function MatchDetailPanel({
                           </span>
                         </div>
                         <span className="font-mono text-xs text-[#ccb7ff] tnum">
-                          {clip.timing.timestampStr}
+                          {formatTwitchSeek(cardSeekSec)}
                         </span>
                       </div>
 
@@ -591,7 +732,13 @@ export function MatchDetailPanel({
                           <Crosshair className="h-3 w-3 text-[#9146ff]" />
                           {roleLabel} · @{clip.streamer.twitchDisplayName}
                         </span>
-                        <span>{clip.weapon}</span>
+                        <span className="font-mono text-[11px] text-[#6b758a] tnum">
+                          {formatClockMs(clip.killTimeInMatchMs)}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 truncate text-[11px] text-[#6b758a]">
+                        {clip.killerName} → {clip.victimName} · {clip.weapon}
                       </div>
                     </button>
                   );
@@ -610,6 +757,13 @@ export function MatchDetailPanel({
                   {activeClip.roundNumber} ({activeClip.badge})
                 </div>
                 <div className="text-xs text-[#8f98ab]">
+                  {activeClip.killerName} → {activeClip.victimName} ·{" "}
+                  {activeClip.weapon} · Match{" "}
+                  <span className="font-mono tnum">
+                    +{formatClockMs(activeClip.killTimeInMatchMs)}
+                  </span>
+                </div>
+                <div className="truncate text-[11px] text-[#6b758a]">
                   {activeClip.vod.title}
                 </div>
               </div>
@@ -625,14 +779,30 @@ export function MatchDetailPanel({
             </div>
 
             {effectiveMode === "live" ? (
-              <div className="aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-black">
-                <iframe
-                  key={computedTiming.embedUrl}
-                  src={computedTiming.embedUrl}
-                  className="h-full w-full"
-                  allowFullScreen
-                  title={`Twitch VOD for ${activeClip.streamer.twitchDisplayName}`}
-                />
+              <div className="space-y-2.5">
+                <div className="aspect-video overflow-hidden rounded-xl border border-white/[0.08] bg-black">
+                  <iframe
+                    key={computedTiming.embedUrl}
+                    src={computedTiming.embedUrl}
+                    className="h-full w-full"
+                    allowFullScreen
+                    title={`Twitch VOD for ${activeClip.streamer.twitchDisplayName}`}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-white/[0.08] bg-[#090b10] px-3 py-1.5 font-mono text-[11px] text-[#8f98ab] tnum">
+                  <span>
+                    Match +{formatClockMs(activeClip.killTimeInMatchMs)}
+                  </span>
+                  <span>Raw {activeClip.timing.rawOffsetSec}s</span>
+                  <span>Lead-in -{localLeadInSec}s</span>
+                  <span>
+                    Delay {delayOffsetSec >= 0 ? "+" : ""}
+                    {delayOffsetSec}s
+                  </span>
+                  <span className="text-[#ccb7ff]">
+                    Seek {computedTiming.timestampStr}
+                  </span>
+                </div>
               </div>
             ) : (
               <div className="rounded-xl border border-white/[0.08] bg-gradient-to-br from-[#16102d] via-[#0e1528] to-[#090b10] p-4">
@@ -723,48 +893,72 @@ export function MatchDetailPanel({
             )}
 
             {/* Interactive Offset & Lead-In Sliders */}
-            <div className="grid gap-3 rounded-lg border border-white/[0.08] bg-[#090b10] p-3.5 sm:grid-cols-2">
-              <label className="block space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[#cbd5e1]">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#9146ff]" />
-                    Pre-kill lead-in
-                  </span>
-                  <span className="font-mono text-[#ccb7ff] tnum">
-                    {localLeadInSec}s
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={20}
-                  step={1}
-                  value={localLeadInSec}
-                  onChange={(e) => setLocalLeadInSec(Number(e.target.value))}
-                  className="w-full accent-[#9146ff]"
-                />
-              </label>
+            <div className="space-y-3 rounded-lg border border-white/[0.08] bg-[#090b10] p-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#cbd5e1]">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[#9146ff]" />
+                      Pre-kill lead-in
+                    </span>
+                    <span className="font-mono text-[#ccb7ff] tnum">
+                      {localLeadInSec}s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={20}
+                    step={1}
+                    value={localLeadInSec}
+                    onChange={(e) =>
+                      handleLeadInSliderChange(Number(e.target.value))
+                    }
+                    className="w-full accent-[#9146ff]"
+                  />
+                </label>
 
-              <label className="block space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#cbd5e1]">
-                    Stream delay offset
-                  </span>
-                  <span className="font-mono text-[#ccb7ff] tnum">
-                    {delayOffsetSec >= 0 ? "+" : ""}
-                    {delayOffsetSec}s
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-15}
-                  max={15}
-                  step={1}
-                  value={delayOffsetSec}
-                  onChange={(e) => setDelayOffsetSec(Number(e.target.value))}
-                  className="w-full accent-[#9146ff]"
-                />
-              </label>
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#cbd5e1]">
+                      Stream delay offset (saved per VOD)
+                    </span>
+                    <span className="font-mono text-[#ccb7ff] tnum">
+                      {delayOffsetSec >= 0 ? "+" : ""}
+                      {delayOffsetSec}s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-120}
+                    max={180}
+                    step={1}
+                    value={delayOffsetSec}
+                    onChange={(e) =>
+                      handleDelaySliderChange(Number(e.target.value))
+                    }
+                    className="w-full accent-[#9146ff]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-[#6b758a]">Nudge:</span>
+                {QUICK_NUDGES.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => handleDelayNudge(n)}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] transition tnum ${
+                      delayOffsetSec === n
+                        ? "border-[#9146ff]/60 bg-[#9146ff]/20 text-white"
+                        : "border-white/[0.08] bg-[#131722] text-[#8f98ab] hover:border-white/[0.2] hover:text-white"
+                    }`}
+                  >
+                    {n > 0 ? `+${n}s` : `${n}s`}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           )}

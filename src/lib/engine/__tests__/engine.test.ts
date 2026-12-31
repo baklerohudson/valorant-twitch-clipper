@@ -1,19 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { createDatabase } from "@/lib/db";
 import { KlipsRepository } from "@/lib/db/repository";
-import { buildRankedClips } from "@/lib/engine/highlight-ranker";
+import {
+  buildRankedClips,
+  buildTeamVisualClips,
+} from "@/lib/engine/highlight-ranker";
 import {
   extractHeuristicTwitchLogins,
   resolveMatchPlayers,
 } from "@/lib/engine/identity-resolver";
 import { parseRiotIdInput, runMatchScan } from "@/lib/engine/scanner";
 import {
+  buildTwitchEmbedUrl,
+  formatTwitchEmbedTime,
   formatTwitchTimestamp,
   parseTwitchDurationToSec,
 } from "@/lib/engine/time";
 import {
   computeVodSeekTiming,
   findBestOverlappingVod,
+  isRerunOrRebroadcastStream,
 } from "@/lib/engine/vod-matcher";
 import { DemoTwitchProvider } from "@/lib/providers/twitch";
 import {
@@ -44,6 +50,16 @@ describe("time helpers", () => {
     expect(formatTwitchTimestamp(42)).toBe("42s");
     expect(formatTwitchTimestamp(725)).toBe("12m05s");
     expect(formatTwitchTimestamp(5048)).toBe("1h24m08s");
+  });
+
+  it("formats Twitch embed times with explicit 0h prefix", () => {
+    expect(formatTwitchEmbedTime(0)).toBe("0h00m00s");
+    expect(formatTwitchEmbedTime(42)).toBe("0h00m42s");
+    expect(formatTwitchEmbedTime(725)).toBe("0h12m05s");
+    expect(formatTwitchEmbedTime(5048)).toBe("1h24m08s");
+    expect(buildTwitchEmbedUrl("2973710082", 310, "localhost")).toBe(
+      "https://player.twitch.tv/?video=2973710082&time=0h05m10s&parent=localhost&autoplay=false"
+    );
   });
 });
 
@@ -93,6 +109,54 @@ describe("VOD matching & seek timing", () => {
       60
     );
     expect(edge?.vod.id).toBe("edge");
+  });
+
+  it("rejects 24/7 rerun and rebroadcast channels while keeping normal long streams", () => {
+    expect(
+      isRerunOrRebroadcastStream({
+        login: "subrozavod",
+        title: "OFFICIAL @Subroza 24/7 Rerun Channel",
+        vodDurationSec: 32 * 3600,
+      })
+    ).toBe(true);
+    expect(
+      isRerunOrRebroadcastStream({
+        login: "normalstreamer",
+        title: "Ranked Grind to Immortal",
+        vodDurationSec: 6 * 3600,
+      })
+    ).toBe(false);
+    expect(
+      isRerunOrRebroadcastStream({
+        login: "marathon",
+        title: "50h subathon",
+        vodDurationSec: 50 * 3600,
+      })
+    ).toBe(true);
+    expect(
+      isRerunOrRebroadcastStream({
+        login: "proplayer_vods",
+        title: "VAL VOD",
+        vodDurationSec: 5 * 3600,
+      })
+    ).toBe(true);
+
+    const rerunVod: TwitchVod = {
+      ...makeVod("rerun", 0, 32 * 60),
+      userLogin: "subrozavod",
+      title: "OFFICIAL @Subroza 24/7 Rerun Channel",
+    };
+    const normalVod: TwitchVod = {
+      ...makeVod("live", 30, 6 * 60),
+      userLogin: "realstreamer",
+      title: "Immortal Ranked Grind",
+    };
+    const matchStart = baseStart + 90 * 60_000;
+    const matchEnd = matchStart + 35 * 60_000;
+    expect(findBestOverlappingVod([rerunVod], matchStart, matchEnd, 60)).toBeNull();
+    expect(
+      findBestOverlappingVod([rerunVod, normalVod], matchStart, matchEnd, 60)?.vod.id
+    ).toBe("live");
   });
 
   it("computes seek offsets with lead-in, delay offset, clamping, and bounds", () => {
@@ -273,6 +337,109 @@ describe("highlight ranking", () => {
     expect(clips[0].badge).toBe("Ace");
     expect(clips[1].role).toBe("teammate_kill");
     expect(clips[2].role).toBe("killed_by_streamer");
+  });
+
+  it("anchors rapid 3K+/4K killed_streamer clips at kill #1 when within 15s, otherwise at streamer death", () => {
+    const start = Date.UTC(2026, 11, 20, 18, 0, 0);
+    const me: ValorantPlayer = { puuid: "me", name: "Me", tag: "NA1", team: "Red", agent: "Reyna", rank: "Ascendant 2", kills: 20, deaths: 10, assists: 2 };
+    const enemy: ValorantPlayer = { puuid: "e1", name: "Sm1thLive", tag: "WGN", team: "Blue", agent: "Phoenix", rank: "Ascendant 1", kills: 15, deaths: 15, assists: 3 };
+    const other: ValorantPlayer = { puuid: "o1", name: "Other", tag: "NA1", team: "Blue", agent: "Sova", rank: "Diamond 3", kills: 5, deaths: 10, assists: 2 };
+    const vod: TwitchVod = {
+      id: "v1", userId: "u1", userLogin: "sm1thlive", userName: "Sm1thLive", title: "Live",
+      url: "https://www.twitch.tv/videos/v1", createdAtIso: new Date(start).toISOString(),
+      startEpochMs: start, durationStr: "2h", durationSec: 7200,
+      endEpochMs: start + 7200_000, viewCount: 100,
+    };
+    const match: ValorantMatch = {
+      matchId: "m-anchor",
+      map: "Sunset",
+      mode: "Competitive",
+      queueId: "competitive",
+      startedAtIso: new Date(start).toISOString(),
+      startEpochMs: start,
+      durationMs: 30 * 60_000,
+      endEpochMs: start + 30 * 60_000,
+      redRounds: 13,
+      blueRounds: 10,
+      players: [me, enemy, other],
+      kills: [
+        // Round 6: rapid 4K (streamer is kill #2, 5s after kill #1 -> anchor at 453s)
+        { roundNumber: 6, timeInMatchMs: 453_000, timeInRoundMs: 10_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "o1", victimName: "Other", victimTag: "NA1", victimTeam: "Blue", weapon: "Phantom" },
+        { roundNumber: 6, timeInMatchMs: 458_000, timeInRoundMs: 15_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "e1", victimName: "Sm1thLive", victimTag: "WGN", victimTeam: "Blue", weapon: "Shorty" },
+        { roundNumber: 6, timeInMatchMs: 473_000, timeInRoundMs: 30_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "o1", victimName: "Other", victimTag: "NA1", victimTeam: "Blue", weapon: "Phantom" },
+        { roundNumber: 6, timeInMatchMs: 474_000, timeInRoundMs: 31_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "o1", victimName: "Other", victimTag: "NA1", victimTeam: "Blue", weapon: "Phantom" },
+        // Round 9: slow 3K (streamer is kill #3, 25s after kill #1 -> stay on streamer death at 725s)
+        { roundNumber: 9, timeInMatchMs: 700_000, timeInRoundMs: 5_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "o1", victimName: "Other", victimTag: "NA1", victimTeam: "Blue", weapon: "Vandal" },
+        { roundNumber: 9, timeInMatchMs: 710_000, timeInRoundMs: 15_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "o1", victimName: "Other", victimTag: "NA1", victimTeam: "Blue", weapon: "Vandal" },
+        { roundNumber: 9, timeInMatchMs: 725_000, timeInRoundMs: 30_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "e1", victimName: "Sm1thLive", victimTag: "WGN", victimTeam: "Blue", weapon: "Vandal" },
+      ],
+    };
+    const matchedStreamers: MatchedStreamer[] = [
+      { player: enemy, relation: "enemy", method: "ttv_heuristic", confidence: 0.78, twitchUser: { id: "u1", login: "sm1thlive", displayName: "Sm1thLive" }, status: "vod_matched", vod, overlapSec: 1800, verificationStatus: "verified", verificationEvidence: "ttv", note: "" },
+    ];
+    const clips = buildRankedClips({ match, searchedPuuid: "me", matchedStreamers, leadInSec: 7 });
+    const r6 = clips.find((c) => c.roundNumber === 6)!;
+    const r9 = clips.find((c) => c.roundNumber === 9)!;
+    expect(r6.killTimeInMatchMs).toBe(453_000);
+    expect(r6.timing.seekSec).toBe(446);
+    expect(r6.killsInRound).toBe(4);
+    expect(r6.killIndexInRound).toBe(2);
+    expect(r9.killTimeInMatchMs).toBe(725_000);
+    expect(r9.timing.seekSec).toBe(718);
+  });
+
+  it("emits at most one enemy_team_highlight clip per multi-kill round for teamConfirmedOnly visual matches", () => {
+    const start = Date.UTC(2026, 11, 20, 18, 0, 0);
+    const me: ValorantPlayer = { puuid: "me", name: "Me", tag: "NA1", team: "Red", agent: "Reyna", rank: "Ascendant 2", kills: 20, deaths: 10, assists: 2 };
+    const e1: ValorantPlayer = { puuid: "e1", name: "Enemy1", tag: "NA1", team: "Blue", agent: "Sova", rank: "Ascendant 1", kills: 10, deaths: 10, assists: 2 };
+    const e2: ValorantPlayer = { puuid: "e2", name: "Enemy2", tag: "NA1", team: "Blue", agent: "Jett", rank: "Ascendant 1", kills: 10, deaths: 10, assists: 2 };
+    const e3: ValorantPlayer = { puuid: "e3", name: "Enemy3", tag: "NA1", team: "Blue", agent: "Clove", rank: "Ascendant 1", kills: 10, deaths: 10, assists: 2 };
+    const vod: TwitchVod = {
+      id: "v-vis", userId: "u-vis", userLogin: "vis_streamer", userName: "VisStreamer", title: "Ranked",
+      url: "https://www.twitch.tv/videos/v-vis", createdAtIso: new Date(start).toISOString(),
+      startEpochMs: start, durationStr: "2h", durationSec: 7200,
+      endEpochMs: start + 7200_000, viewCount: 100,
+    };
+    const match: ValorantMatch = {
+      matchId: "m-vis",
+      map: "Haven",
+      mode: "Competitive",
+      queueId: "competitive",
+      startedAtIso: new Date(start).toISOString(),
+      startEpochMs: start,
+      durationMs: 30 * 60_000,
+      endEpochMs: start + 30 * 60_000,
+      redRounds: 11,
+      blueRounds: 13,
+      players: [me, e1, e2, e3],
+      kills: [
+        { roundNumber: 8, timeInMatchMs: 623_000, timeInRoundMs: 10_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "e1", victimName: "Enemy1", victimTag: "NA1", victimTeam: "Blue", weapon: "Vandal" },
+        { roundNumber: 8, timeInMatchMs: 631_000, timeInRoundMs: 18_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "e2", victimName: "Enemy2", victimTag: "NA1", victimTeam: "Blue", weapon: "Vandal" },
+        { roundNumber: 8, timeInMatchMs: 644_000, timeInRoundMs: 31_000, killerPuuid: "me", killerName: "Me", killerTag: "NA1", killerTeam: "Red", victimPuuid: "e3", victimName: "Enemy3", victimTag: "NA1", victimTeam: "Blue", weapon: "Vandal" },
+      ],
+    };
+    const streamer: MatchedStreamer = {
+      player: e1,
+      relation: "enemy",
+      method: "visual_hud_match",
+      confidence: 0.95,
+      twitchUser: { id: "u-vis", login: "vis_streamer", displayName: "VisStreamer" },
+      status: "vod_matched",
+      vod,
+      overlapSec: 1800,
+      verificationStatus: "verified",
+      verificationEvidence: "10/10 visual match",
+      teamConfirmedOnly: true,
+      candidatePlayers: [e1, e2, e3],
+      note: "",
+    };
+
+    const clips = buildTeamVisualClips({ match, searchedPuuid: "me", streamer, leadInSec: 7 });
+    expect(clips).toHaveLength(1);
+    expect(clips[0].role).toBe("enemy_team_highlight");
+    expect(clips[0].teamConfirmedOnly).toBe(true);
+    expect(clips[0].badge).toBe("3K");
+    expect(clips[0].killTimeInMatchMs).toBe(623_000);
   });
 });
 

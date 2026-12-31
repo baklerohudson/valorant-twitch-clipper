@@ -1445,4 +1445,91 @@ describe("HUD alignment and ETag re-polling", () => {
     const outPad = new Float32Array([50, 2, 70, 22, 0.95, 5]);
     expect(decodeYoloScoreOutput(outPad, [1, 1, 6]).score).toBeNull();
   });
+
+  it("rejects mirror-comp false positives and 24/7 rerun channels using round-score timeline validation", () => {
+    const db = createDatabase(":memory:", { seed: false });
+    const repo = new KlipsRepository(db);
+    const startMs = Date.UTC(2026, 11, 31, 1, 5, 38);
+    const durationMs = 35 * 60_000;
+    const mirrorAgents = ["Sova", "Reyna", "Jett", "Chamber", "Clove"];
+
+    // Build exact 13-11 roundWinners (Blue wins 13, Red wins 11)
+    const roundWinners: Array<"Red" | "Blue"> = [
+      "Red", "Red", "Blue", "Red", "Blue", "Blue", // 3-3 after R6
+      "Red", "Blue", "Red", "Blue", "Blue", "Red", // 6-6 after R12
+      "Blue", "Red", "Blue", "Red", "Blue", "Blue", // 10-8 after R18
+      "Red", "Blue", "Red", "Red", "Blue", "Blue", // 13-11 after R24
+    ];
+    const match: ValorantMatch = {
+      ...makeMatch("m-haven-mirror", startMs, mirrorAgents, mirrorAgents),
+      durationMs,
+      endEpochMs: startMs + durationMs,
+      redRounds: 11,
+      blueRounds: 13,
+      roundWinners,
+      kills: roundWinners.map((_, idx) => ({
+        roundNumber: idx + 1,
+        timeInMatchMs: idx * 86_000 + 60_000,
+        timeInRoundMs: 10_000,
+        killerPuuid: "m-haven-mirror-b0",
+        killerName: "Blue0",
+        killerTag: "NA1",
+        killerTeam: "Blue",
+        victimPuuid: "m-haven-mirror-r0",
+        victimName: "Red0",
+        victimTag: "NA1",
+        victimTeam: "Red",
+        weapon: "Vandal",
+      })),
+    };
+
+    const mkSnap = (
+      login: string,
+      title: string,
+      offsetMin: number,
+      leftScore: number | null,
+      rightScore: number | null
+    ): StreamHudSnapshot => ({
+      streamId: `s-${login}`,
+      twitchUserId: `tw-${login}`,
+      twitchLogin: login,
+      twitchDisplayName: login,
+      streamTitle: title,
+      language: "en",
+      viewerCount: 10,
+      capturedAtMs: startMs + offsetMin * 60_000,
+      inGame: true,
+      hudConfidence: 0.79,
+      leftAgents: mirrorAgents,
+      rightAgents: mirrorAgents,
+      leftScore,
+      rightScore,
+      thumbnailUrl: "",
+    });
+
+    const snapshots: StreamHudSnapshot[] = [
+      // 1) Lagging 14 min behind (deviousgarcia pattern: 0-2 at +18m when match is ~6-6)
+      mkSnap("deviousgarcia", "Ranked", 18, 0, 2),
+      // 2) Ahead of timeline (5-5 at +10.8m when match is ~3-3)
+      mkSnap("aheadstreamer", "Ranked", 10.8, 5, 5),
+      // 3) 24/7 rerun channel even with plausible score
+      mkSnap("subrozavod", "OFFICIAL @Subroza 24/7 Rerun Channel", 25, 9, 10),
+      // 4) Post-match snapshot at 0-1 (+39.2m on a 35m match)
+      mkSnap("that5_tuff", "val", 39.2, 0, 1),
+      // 5) Real matching streamer (Blue POV at +10m showing 3-3 right around R6 -> R7 transition, 1-2m thumb lag ok)
+      mkSnap("realplayer", "Ranked", 10, 3, 3),
+    ];
+
+    const hits = matchValorantGameToSnapshots({
+      match,
+      searchedPuuid: "m-haven-mirror-r0",
+      searchedTeam: "Red",
+      snapshots,
+      repo,
+    });
+
+    expect(hits).toHaveLength(1);
+    expect(hits[0].twitchUser.login).toBe("realplayer");
+    expect(hits[0].matchedTeam).toBe("Blue");
+  });
 });

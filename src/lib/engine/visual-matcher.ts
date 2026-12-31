@@ -5,6 +5,7 @@ import type {
   ValorantMatch,
   ValorantPlayer,
 } from "@/lib/types";
+import { isRerunOrRebroadcastStream } from "./vod-matcher";
 
 export interface VisualMatchHit {
   matchId: string;
@@ -24,18 +25,268 @@ export interface VisualMatchHit {
   note: string;
 }
 
+export interface RoundTimelineEntry {
+  roundNumber: number;
+  buyStartMs: number;
+  endMs: number;
+  redBefore?: number;
+  blueBefore?: number;
+  redAfter?: number;
+  blueAfter?: number;
+}
+
+const MAX_THUMB_LAG_MS = 6 * 60_000;
+const MAX_CLOCK_SKEW_MS = 45_000;
+
 function normAgent(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function isSnapScoreConsistent(
+export function buildMatchRoundTimeline(
+  match: ValorantMatch
+): RoundTimelineEntry[] {
+  const totalRounds = Math.max(
+    1,
+    (match.redRounds || 0) + (match.blueRounds || 0)
+  );
+  const hasRoundWinners =
+    Array.isArray(match.roundWinners) &&
+    match.roundWinners.length >= totalRounds;
+
+  const roundBounds: Array<{ buyStartMs: number; endMs: number }> = [];
+
+  if (match.kills.length > 0) {
+    const byRound = new Map<
+      number,
+      { liveStartOffsetMs: number; lastKillOffsetMs: number }
+    >();
+    for (const k of match.kills) {
+      const r = k.roundNumber;
+      const liveStartOffset = Math.max(0, k.timeInMatchMs - k.timeInRoundMs);
+      const existing = byRound.get(r);
+      if (!existing) {
+        byRound.set(r, {
+          liveStartOffsetMs: liveStartOffset,
+          lastKillOffsetMs: k.timeInMatchMs,
+        });
+      } else {
+        existing.liveStartOffsetMs = Math.min(
+          existing.liveStartOffsetMs,
+          liveStartOffset
+        );
+        existing.lastKillOffsetMs = Math.max(
+          existing.lastKillOffsetMs,
+          k.timeInMatchMs
+        );
+      }
+    }
+
+    const buyStarts: number[] = new Array(totalRounds).fill(match.startEpochMs);
+    let prevLastKillOffset = 0;
+
+    for (let r = 1; r <= totalRounds; r++) {
+      const info = byRound.get(r);
+      if (r === 1) {
+        buyStarts[0] = match.startEpochMs;
+      } else if (info) {
+        const candidateOffset = Math.min(
+          info.liveStartOffsetMs - 25_000,
+          prevLastKillOffset + 4_000
+        );
+        buyStarts[r - 1] = Math.max(
+          buyStarts[r - 2] + 1_000,
+          match.startEpochMs + Math.max(0, candidateOffset)
+        );
+      } else {
+        // Interpolate missing (0-kill) round between previous last kill and next known round
+        let nextKnownR = -1;
+        for (let nr = r + 1; nr <= totalRounds; nr++) {
+          if (byRound.has(nr)) {
+            nextKnownR = nr;
+            break;
+          }
+        }
+        const prevMs = Math.max(
+          buyStarts[r - 2],
+          match.startEpochMs + prevLastKillOffset + 4_000
+        );
+        const endRefMs =
+          nextKnownR !== -1
+            ? match.startEpochMs +
+              Math.max(0, byRound.get(nextKnownR)!.liveStartOffsetMs - 25_000)
+            : match.endEpochMs;
+        const steps = nextKnownR !== -1 ? nextKnownR - (r - 1) : totalRounds - (r - 1) + 1;
+        const stepMs = Math.max(1_000, (endRefMs - prevMs) / Math.max(1, steps));
+        buyStarts[r - 1] = Math.min(match.endEpochMs, prevMs + stepMs);
+      }
+
+      if (info) {
+        prevLastKillOffset = Math.max(prevLastKillOffset, info.lastKillOffsetMs);
+      }
+    }
+
+    for (let r = 1; r <= totalRounds; r++) {
+      const buyStartMs = buyStarts[r - 1];
+      const endMs =
+        r < totalRounds
+          ? Math.max(buyStartMs + 1_000, buyStarts[r])
+          : Math.max(buyStartMs + 1_000, match.endEpochMs);
+      roundBounds.push({ buyStartMs, endMs });
+    }
+  } else {
+    const duration = Math.max(totalRounds * 1_000, match.endEpochMs - match.startEpochMs);
+    const sliceMs = duration / totalRounds;
+    for (let r = 1; r <= totalRounds; r++) {
+      const buyStartMs = match.startEpochMs + (r - 1) * sliceMs;
+      const endMs =
+        r < totalRounds
+          ? match.startEpochMs + r * sliceMs
+          : match.startEpochMs + duration;
+      roundBounds.push({ buyStartMs, endMs });
+    }
+  }
+
+  let redScore = 0;
+  let blueScore = 0;
+  return roundBounds.map((bounds, idx) => {
+    const entry: RoundTimelineEntry = {
+      roundNumber: idx + 1,
+      buyStartMs: bounds.buyStartMs,
+      endMs: bounds.endMs,
+    };
+    if (hasRoundWinners) {
+      entry.redBefore = redScore;
+      entry.blueBefore = blueScore;
+      if (match.roundWinners![idx] === "Red") redScore += 1;
+      else blueScore += 1;
+      entry.redAfter = redScore;
+      entry.blueAfter = blueScore;
+    }
+    return entry;
+  });
+}
+
+function isSnapScoreTimelineConsistent(
   snap: StreamHudSnapshot,
+  team: "Blue" | "Red",
   leftMaxRounds: number,
-  rightMaxRounds: number
-): boolean {
-  if (snap.leftScore !== null && snap.leftScore > leftMaxRounds) return false;
-  if (snap.rightScore !== null && snap.rightScore > rightMaxRounds) return false;
-  return true;
+  rightMaxRounds: number,
+  match: ValorantMatch,
+  timeline: RoundTimelineEntry[]
+): { consistent: boolean; exactScoreMatch: boolean } {
+  if (
+    snap.leftScore !== null &&
+    (snap.leftScore < 0 || snap.leftScore > leftMaxRounds)
+  ) {
+    return { consistent: false, exactScoreMatch: false };
+  }
+  if (
+    snap.rightScore !== null &&
+    (snap.rightScore < 0 || snap.rightScore > rightMaxRounds)
+  ) {
+    return { consistent: false, exactScoreMatch: false };
+  }
+
+  // Synthetic VOD backfill snapshots use VOD midpoint timestamps rather than live frame times
+  if (snap.streamId.startsWith("vod-")) {
+    return { consistent: true, exactScoreMatch: false };
+  }
+
+  const windowStart = snap.capturedAtMs - MAX_THUMB_LAG_MS;
+  const windowEnd = snap.capturedAtMs + MAX_CLOCK_SKEW_MS;
+  const overlapping = timeline.filter(
+    (r) => r.endMs >= windowStart && r.buyStartMs <= windowEnd
+  );
+
+  if (overlapping.length === 0) {
+    return { consistent: false, exactScoreMatch: false };
+  }
+
+  // Reject unverified scoreless frames captured after the match already finished
+  if (
+    snap.capturedAtMs > match.endEpochMs &&
+    snap.leftScore === null &&
+    snap.rightScore === null
+  ) {
+    return { consistent: false, exactScoreMatch: false };
+  }
+
+  const hasWinners = overlapping[0].redBefore !== undefined;
+  const hasKills = match.kills.length > 0;
+  const maxOverlappingRound = overlapping[overlapping.length - 1].roundNumber;
+
+  const getExpected = (r: RoundTimelineEntry) => {
+    if (team === "Blue") {
+      return {
+        leftBefore: r.blueBefore!,
+        rightBefore: r.redBefore!,
+        leftAfter: r.blueAfter!,
+        rightAfter: r.redAfter!,
+      };
+    }
+    return {
+      leftBefore: r.redBefore!,
+      rightBefore: r.blueBefore!,
+      leftAfter: r.redAfter!,
+      rightAfter: r.blueAfter!,
+    };
+  };
+
+  if (snap.leftScore !== null && snap.rightScore !== null) {
+    if (hasWinners) {
+      const exact = overlapping.some((r) => {
+        const exp = getExpected(r);
+        return (
+          (snap.leftScore === exp.leftBefore &&
+            snap.rightScore === exp.rightBefore) ||
+          (snap.leftScore === exp.leftAfter &&
+            snap.rightScore === exp.rightAfter)
+        );
+      });
+      return { consistent: exact, exactScoreMatch: exact };
+    }
+
+    const sum = snap.leftScore + snap.rightScore;
+    if (hasKills) {
+      const ok = overlapping.some(
+        (r) => sum === r.roundNumber - 1 || sum === r.roundNumber
+      );
+      return { consistent: ok, exactScoreMatch: ok };
+    }
+
+    const ok = overlapping.some(
+      (r) =>
+        Math.abs(sum - (r.roundNumber - 1)) <= 3 ||
+        Math.abs(sum - r.roundNumber) <= 3
+    );
+    return { consistent: ok, exactScoreMatch: false };
+  }
+
+  if (snap.leftScore !== null || snap.rightScore !== null) {
+    if (hasWinners) {
+      const ok = overlapping.some((r) => {
+        const exp = getExpected(r);
+        if (snap.leftScore !== null) {
+          return (
+            snap.leftScore === exp.leftBefore ||
+            snap.leftScore === exp.leftAfter
+          );
+        }
+        return (
+          snap.rightScore === exp.rightBefore ||
+          snap.rightScore === exp.rightAfter
+        );
+      });
+      return { consistent: ok, exactScoreMatch: ok };
+    }
+    const knownScore = (snap.leftScore ?? snap.rightScore) as number;
+    return {
+      consistent: knownScore <= maxOverlappingRound,
+      exactScoreMatch: false,
+    };
+  }
+
+  return { consistent: true, exactScoreMatch: false };
 }
 
 export function matchValorantGameToSnapshots(params: {
@@ -58,15 +309,24 @@ export function matchValorantGameToSnapshots(params: {
     return [];
   }
 
-  const midStartMs = match.startEpochMs + 5 * 60_000;
-  const midEndMs = match.endEpochMs - 5 * 60_000;
+  const timeline = buildMatchRoundTimeline(match);
+  const midStartMs = match.startEpochMs + MAX_THUMB_LAG_MS;
+  const midEndMs = match.endEpochMs - 2 * 60_000;
 
-  // Group in-game snapshots by streamer login
+  // Group in-game snapshots by streamer login (filtering out 24/7 rerun channels)
   const byLogin = new Map<string, StreamHudSnapshot[]>();
   for (const snap of snapshots) {
     if (!snap.inGame) continue;
     const login = snap.twitchLogin.toLowerCase();
     if (repo.isOptedOut(login)) continue;
+    if (
+      isRerunOrRebroadcastStream({
+        login,
+        title: snap.streamTitle,
+      })
+    ) {
+      continue;
+    }
     const list = byLogin.get(login) ?? [];
     list.push(snap);
     byLogin.set(login, list);
@@ -113,11 +373,13 @@ export function matchValorantGameToSnapshots(params: {
       leftUnion: string[];
       rightUnion: string[];
       compatibleCount: number;
+      exactScoreMatches: number;
       candidates: ValorantPlayer[];
     } | null = null;
 
     for (const o of orientations) {
       const compatible: StreamHudSnapshot[] = [];
+      let exactScoreMatches = 0;
       let midMatchContradicted = false;
 
       for (const snap of snaps) {
@@ -130,6 +392,7 @@ export function matchValorantGameToSnapshots(params: {
 
         // Mid-match contradiction guard: streamer was playing a different lobby during the middle of this game
         if (
+          !snap.streamId.startsWith("vod-") &&
           midEndMs > midStartMs &&
           snap.capturedAtMs >= midStartMs &&
           snap.capturedAtMs <= midEndMs &&
@@ -139,12 +402,19 @@ export function matchValorantGameToSnapshots(params: {
           break;
         }
 
-        if (
-          leftMiss === 0 &&
-          rightMiss === 0 &&
-          isSnapScoreConsistent(snap, o.leftMax, o.rightMax)
-        ) {
-          compatible.push(snap);
+        if (leftMiss === 0 && rightMiss === 0) {
+          const scoreCheck = isSnapScoreTimelineConsistent(
+            snap,
+            o.team,
+            o.leftMax,
+            o.rightMax,
+            match,
+            timeline
+          );
+          if (scoreCheck.consistent) {
+            compatible.push(snap);
+            if (scoreCheck.exactScoreMatch) exactScoreMatches += 1;
+          }
         }
       }
 
@@ -163,12 +433,18 @@ export function matchValorantGameToSnapshots(params: {
         leftUnion.size === o.leftTarget.size &&
         rightUnion.size === o.rightTarget.size
       ) {
-        if (!best || compatible.length > best.compatibleCount) {
+        if (
+          !best ||
+          compatible.length > best.compatibleCount ||
+          (compatible.length === best.compatibleCount &&
+            exactScoreMatches > best.exactScoreMatches)
+        ) {
           best = {
             team: o.team,
             leftUnion: [...leftUnion],
             rightUnion: [...rightUnion],
             compatibleCount: compatible.length,
+            exactScoreMatches,
             candidates: o.candidates,
           };
         }

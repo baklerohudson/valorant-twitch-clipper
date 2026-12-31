@@ -21,7 +21,7 @@ import {
 } from "@/lib/vision/vod-verifier";
 import { resolveMatchPlayers, type ResolvedPlayerEntry } from "./identity-resolver";
 import { findBestOverlappingVod } from "./vod-matcher";
-import { buildRankedClips } from "./highlight-ranker";
+import { buildRankedClips, buildTeamVisualClips } from "./highlight-ranker";
 import {
   autoLearnVisualMappings,
   matchValorantGameToSnapshots,
@@ -442,12 +442,23 @@ export async function runMatchScan(
       }
 
       if (entry.method === "search_valorant_channel") {
+        const cleanStem = entry.player.name
+          .toLowerCase()
+          .replace(/[^a-z0-9_]/g, "");
+        const login = entry.twitchUser.login.toLowerCase();
+        const isCloseHandleVariant =
+          vodThumbMatchesThisGame ||
+          login === cleanStem ||
+          (login.startsWith(cleanStem) && login.length - cleanStem.length <= 4) ||
+          (cleanStem.startsWith(login) && cleanStem.length - login.length <= 4);
+
         if (
           status === "vod_matched" &&
           matchedVod &&
           hasValorantSignal &&
           overlapPct >= 0.7 &&
-          inBoundsKills >= 1
+          inBoundsKills >= 1 &&
+          isCloseHandleVariant
         ) {
           streamers.push({
             player: entry.player,
@@ -485,7 +496,9 @@ export async function runMatchScan(
             overlapPct,
             isPartialVod,
             verificationStatus: "unverified",
-            verificationEvidence: `Partial VOD (${Math.round(overlapPct * 100)}%) from Valorant channel search (${evidenceDetail || "unverified"})`,
+            verificationEvidence: !isCloseHandleVariant
+              ? `Loose handle match (@${entry.twitchUser.displayName} vs ${entry.player.name}) — confirm manually`
+              : `Partial VOD (${Math.round(overlapPct * 100)}%) from Valorant channel search (${evidenceDetail || "unverified"})`,
             note,
           });
         } else {
@@ -650,33 +663,14 @@ export async function runMatchScan(
         s.vod &&
         s.verificationStatus === "verified"
     );
-    const visualExtraClips = [];
-    for (const vs of teamVisualStreamers) {
-      if (!vs.candidatePlayers?.length) continue;
-      if (vs.relation === "enemy") {
-        const expanded = vs.candidatePlayers.map((cp) => ({
-          ...vs,
-          player: cp,
-          teamConfirmedOnly: false,
-        }));
-        const c = buildRankedClips({
-          match,
-          searchedPuuid: account.puuid,
-          matchedStreamers: expanded,
-          leadInSec,
-        }).filter((cl) => cl.role === "killed_streamer");
-        visualExtraClips.push(...c.slice(0, 3));
-      } else {
-        visualExtraClips.push(
-          ...buildRankedClips({
-            match,
-            searchedPuuid: account.puuid,
-            matchedStreamers: [{ ...vs, teamConfirmedOnly: false }],
-            leadInSec,
-          }).slice(0, 2)
-        );
-      }
-    }
+    const visualExtraClips = teamVisualStreamers.flatMap((vs) =>
+      buildTeamVisualClips({
+        match,
+        searchedPuuid: account.puuid,
+        streamer: vs,
+        leadInSec,
+      })
+    );
 
     const clips = [...exactClips, ...visualExtraClips].sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;

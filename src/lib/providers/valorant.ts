@@ -616,6 +616,25 @@ function normalizeHenrikMatch(raw: any): ValorantMatch | null {
     }
   }
 
+  let roundWinners: Array<"Red" | "Blue"> | undefined;
+  if (Array.isArray(raw?.rounds) && raw.rounds.length > 0) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const indexed = (raw.rounds as any[]).map((r, idx) => ({
+      order: Number(r?.id ?? r?.round_num ?? idx),
+      winner: String(r?.winning_team ?? r?.winning_team_id ?? "").toLowerCase(),
+    }));
+    indexed.sort((a, b) => a.order - b.order);
+    const winners: Array<"Red" | "Blue"> = [];
+    for (const item of indexed) {
+      if (item.winner === "red") winners.push("Red");
+      else if (item.winner === "blue") winners.push("Blue");
+      else break;
+    }
+    if (winners.length > 0) {
+      roundWinners = winners;
+    }
+  }
+
   return {
     matchId,
     map: String(metadata.map?.name ?? metadata.map ?? "Unknown"),
@@ -627,6 +646,7 @@ function normalizeHenrikMatch(raw: any): ValorantMatch | null {
     endEpochMs: Number.isFinite(endEpochMs) ? endEpochMs : Date.now(),
     redRounds,
     blueRounds,
+    roundWinners,
     players,
     kills,
   };
