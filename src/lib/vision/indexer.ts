@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { KlipsRepository } from "@/lib/db/repository";
+import { isRerunOrRebroadcastStream } from "@/lib/engine/vod-matcher";
 import type { HelixTwitchProvider } from "@/lib/providers/twitch";
 import type { LiveTwitchStream, TwitchProvider } from "@/lib/providers/types";
 import type {
@@ -115,6 +116,14 @@ export async function runLiveIndexerSweep(params: {
     const workers = Array.from({ length: concurrency }, async () => {
       while (idx < streams.length) {
         const stream = streams[idx++];
+        if (
+          isRerunOrRebroadcastStream({
+            login: stream.userLogin,
+            title: stream.title,
+          })
+        ) {
+          continue;
+        }
         const loginKey = stream.userLogin.toLowerCase();
         const thumbUrl = buildThumbnailUrl(stream.thumbnailUrl);
         try {
@@ -405,6 +414,15 @@ export async function runVodBackfillSweep(params: {
     const workers = Array.from({ length: concurrency }, async () => {
       while (idx < vods.length) {
         const vod = vods[idx++];
+        if (
+          isRerunOrRebroadcastStream({
+            login: vod.userLogin,
+            title: vod.title,
+            vodDurationSec: vod.durationSec,
+          })
+        ) {
+          continue;
+        }
         if (!vod.thumbnailUrl || vod.thumbnailUrl.includes("404_processing")) {
           continue;
         }

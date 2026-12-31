@@ -46,12 +46,20 @@ export function buildTwitchVodUrl(vodId: string, seekSec: number): string {
   return `https://www.twitch.tv/videos/${encodeURIComponent(vodId)}?t=${formatTwitchTimestamp(seekSec)}`;
 }
 
+export function formatTwitchEmbedTime(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const seconds = clamped % 60;
+  return `${hours}h${String(minutes).padStart(2, "0")}m${String(seconds).padStart(2, "0")}s`;
+}
+
 export function buildTwitchEmbedUrl(
   vodId: string,
   seekSec: number,
   parentHost: string
 ): string {
-  const time = formatTwitchTimestamp(seekSec);
+  const time = formatTwitchEmbedTime(seekSec);
   const host = parentHost.trim() || "localhost";
   return `https://player.twitch.tv/?video=${encodeURIComponent(vodId)}&time=${time}&parent=${encodeURIComponent(host)}&autoplay=false`;
 }

@@ -52,6 +52,7 @@ export interface ValorantMatch {
   endEpochMs: number;
   redRounds: number;
   blueRounds: number;
+  roundWinners?: Array<"Red" | "Blue">;
   players: ValorantPlayer[];
   kills: ValorantKill[];
 }
@@ -180,7 +181,8 @@ export type PlayBadge = "Ace" | "4K" | "3K" | "2K" | "Kill";
 export type ClipRole =
   | "killed_streamer"
   | "killed_by_streamer"
-  | "teammate_kill";
+  | "teammate_kill"
+  | "enemy_team_highlight";
 
 export interface MatchedClip {
   id: string;
@@ -196,6 +198,9 @@ export interface MatchedClip {
   weapon: string;
   killerName: string;
   victimName: string;
+  teamConfirmedOnly?: boolean;
+  killsInRound?: number;
+  killIndexInRound?: number;
   streamer: {
     twitchLogin: string;
     twitchDisplayName: string;
